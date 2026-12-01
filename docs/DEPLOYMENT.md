@@ -13,7 +13,6 @@ Mitchell's deployment uses Cloudflare account **Huang Inc.**. Production starts 
 | Legacy shared preview KV | `f9e542e8a1d0405f8624beade1bba09b`; retained for older PR deployments |
 | Preview AI Gateway | `mitchells-snow-report-preview`, separate sliding 1,000 requests/day |
 | Workers AI Gateway | `mitchells-snow-report`, logging, no cache, sliding 64 requests/day |
-| PR review AI Gateway | `pr-agent`, logging, sliding 100 requests/day; see [AI code review](AI_CODE_REVIEW.md) |
 | Production cron | `*/5 * * * *`; local publication hours evaluated in code |
 | Collector Durable Object | `CollectorObject` (SQLite storage, migration `v1`), one instance; authoritative source snapshot |
 | Channel Durable Objects | `ChannelObject` (SQLite storage, migration `v2`), one per channel id; authoritative Daily Snow state, generation in alarms |
@@ -56,7 +55,7 @@ Closing or merging a PR runs **Delete closed PR preview**, using trusted `main` 
 
 See [Cloudflare's preview resource isolation documentation](https://developers.cloudflare.com/workers/previews/resources/): different Preview deployments share KV when bound to the same namespace ID. Separate namespace IDs provide data isolation.
 
-Encrypted Actions secrets are `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `PR_AGENT_CLOUDFLARE_TOKEN` (Workers AI Read and AI Gateway Run only, for PR review only). Preview preparation and explicit generation use `CLOUDFLARE_API_TOKEN`, which requires account Workers edit, KV namespace create/list/read/write/delete, production KV read, and AI Gateway read/create (the tooling creates the separate preview Gateway once if absent). Model calls run inside the Preview through its AI binding, so the token no longer calls Workers AI itself. The token also keys each PR's derived admin token; rotating it rotates every Preview's token on their next run. Keep the dedicated deployment token in Actions and out of logs. Preview commands use `gh` authentication; they do not ask contributors to copy Cloudflare tokens locally.
+Deployment uses the encrypted Actions secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. PR review uses its own `PR_AGENT_OPENROUTER_API_KEY` secret. See [AI code review](AI_CODE_REVIEW.md). Preview preparation and explicit generation use `CLOUDFLARE_API_TOKEN`, which requires account Workers edit, KV namespace create/list/read/write/delete, production KV read, and AI Gateway read/create (the tooling creates the separate preview Gateway once if absent). Model calls run inside the Preview through its AI binding, so the token no longer calls Workers AI itself. The token also keys each PR's derived admin token; rotating it rotates every Preview's token on their next run. Keep the dedicated deployment token in Actions and out of logs. Preview commands use `gh` authentication; they do not ask contributors to copy Cloudflare tokens locally.
 
 The separate Gateway limits preview generation to 1,000 requests per sliding day across all PRs, with caching disabled and logging enabled. Source-only refresh does not provision or call it. Do not reset a PR's channel attempts or increase production limits to work around preview caps.
 
