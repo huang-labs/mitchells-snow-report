@@ -20,6 +20,7 @@ repo_context_from_default_branch = true
 output_run_details = true
 
 [openrouter]
+# PR-Agent maps this provider setting to the request's reasoning.effort.
 reasoning_effort = "high"
 
 [pr_reviewer]
