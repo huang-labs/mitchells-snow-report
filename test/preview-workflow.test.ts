@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { unstable_readConfig } from "wrangler";
 import {
   Cloudflare,
@@ -157,7 +157,11 @@ describe("preview refresh through the Preview's own Durable Objects", () => {
   const now = Date.parse("2026-11-07T15:00:00Z");
   const down = (async () => new Response("down", { status: 503 })) as typeof fetch;
 
+  afterEach(() => vi.useRealTimers());
+
   it("keeps production's snow history when a new PR's first refresh fails every source", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
     // PR #27 lost Alta's history: the refresh read an empty snapshot and wrote over the copy.
     const alta = { state: "reported", valueIn: 1, label: "24 Hour", windowEnd: "2026-11-05T08:00:00Z", collectedAt: "2026-11-05T14:00:00Z" };
     const api = kvApi({

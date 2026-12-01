@@ -27,7 +27,10 @@ function setup(adminToken?: string) {
   return { env, ctx, pending, call, channels };
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("Worker request routing", () => {
   it("serves reports, plume panels and HEAD without invoking assets or upstreams", async () => {
@@ -62,6 +65,8 @@ describe("Worker request routing", () => {
   });
 
   it("serves archived Daily Snow and figure stills directly from KV", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-02T15:00:00Z"));
     const { env, call } = setup();
     const post: DailySnowPost = {
       date: "2026-11-01", phase: "quiet", title: "Daily forecast", summary: "Quiet weather.",
@@ -97,6 +102,8 @@ describe("Worker request routing", () => {
   });
 
   it("serves any stored post by date, and caps both archive lists at the same recent window", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-02T15:00:00Z"));
     const { env, call } = setup();
     // Twelve stored posts, newest first; the snapshot indexes them all (as before the cap shrank).
     const posts: DailySnowPost[] = Array.from({ length: 12 }, (_, i) => {

@@ -5,19 +5,17 @@
 Setup, enforcement and the implementing-agent review loop.
 
 The official [PR-Agent Action](https://github.com/marketplace/actions/the-pr-agent)
-runs **one required review per eligible PR event**. Every review uses GLM 5.3
-(`@cf/zai-org/glm-5.3`) on Workers AI through the dedicated `pr-agent` AI Gateway.
+runs **one required review per eligible PR event**. Every review uses
+[Amazon Ergo 1.0](https://openrouter.ai/amazon/ergo-1.0) through OpenRouter.
 PR-Agent owns inference, review formatting, persistent comments, inline findings,
 coverage and failure reporting. No label is needed to request a review.
 
-Setup: the `pr-agent` gateway (Huang Inc. account) is authenticated, logs requests,
-and has a sliding limit of 100 requests per day. Actions secret
-`PR_AGENT_CLOUDFLARE_TOKEN` holds a dedicated user API token limited to Workers AI
-Read and AI Gateway Run on that account; the workflow builds the gateway URL from
-`CLOUDFLARE_ACCOUNT_ID`. That token in `Authorization` also satisfies gateway
-authentication. Every request sends `cf-aig-skip-cache`, so a re-push reruns
-inference. Fallbacks are disabled. Review content goes to Cloudflare Workers AI and
-is visible in the gateway's logs.
+Store a dedicated [OpenRouter API key](https://openrouter.ai/settings/keys) in the
+repository Actions secret `PR_AGENT_OPENROUTER_API_KEY`. The workflow passes it
+to PR-Agent as `OPENROUTER__KEY`. Review content goes to OpenRouter and the
+upstream inference provider it selects for Ergo. PR-Agent model fallbacks are
+disabled. Requests count toward the OpenRouter account's credits and any limits
+set on the key.
 
 ## Review gate and override
 
@@ -111,29 +109,19 @@ GitHub. Automatic session resumption requires a host such as T3 with PR watches.
 
 ## Model and operational limits
 
-Policy is in `.pr_agent.toml`: high reasoning effort, a 131,072-token context
-budget and a 65,536-token completion allowance shared by reasoning and the final
-review. The larger allowance preserves reasoning depth while giving the model
-more room to produce its final answer. Internal reasoning can exhaust the
-allowance even on a small diff: an observed request used 13,267 input tokens and
-all of the previous 32,768 output tokens, returned HTTP 200 with
-`finish_reason: length`, and had empty final content. A larger allowance reduces
-that risk but does not guarantee completion; it can increase latency and cost.
-Workers AI supports `low`, `high` and `max` for this model; `medium`, `none` and
-`minimal` alias to `max`. See the
-[Cloudflare model reference](https://developers.cloudflare.com/workers-ai/models/glm-5.3/).
-Keep the completion allowance explicit and inspect gateway request/response usage
-when diagnosing another empty response; raising context limits alone does not
-fix output exhaustion. Each model call has up to 20 minutes; the job allows 45
-minutes for startup and one transient-error retry. A diff over the budget is
-reviewed in up to four chunks whose findings are merged; files that still do not fit are listed in
-the review's coverage footer. Chunks are reviewed independently, so a chunk cannot
-see code in another chunk. Captured fixtures (`test/fixtures/**`) and
-`package-lock.json` are excluded from review. These limits are not dollar caps;
-the gateway's daily request limit is. The official Action wrapper is pinned to
-v0.49.0's commit; its Dockerfile uses upstream's rolling `github_action` image.
-Update deliberately and check live model compatibility after upgrades.
+The policy in `.pr_agent.toml` requests high reasoning effort through OpenRouter
+and caps reviews at a 131,072-token context budget with a 65,536-token completion
+allowance shared by reasoning and the final review. Check OpenRouter request
+usage and the finish reason when diagnosing an empty response. Each model call
+has up to 20 minutes. The job allows 45 minutes for startup and one transient
+retry. PR-Agent reviews a diff over the budget in up to four independent chunks,
+merges their findings, and lists files that still do not fit in the coverage
+footer. It excludes captured fixtures (`test/fixtures/**`) and `package-lock.json`.
+The official Action wrapper is pinned to v0.49.0's commit. Its Dockerfile uses
+upstream's rolling `github_action` image. Update deliberately and check live
+model compatibility after upgrades.
 
 Workflow and policy changes take effect after merging into main. Provider, auth
-or rate-limit failures appear in PR-Agent's native output, Actions logs and the
-gateway logs; fix the configuration and push a new commit to retry.
+or rate-limit failures appear in PR-Agent's output and Actions logs. Check
+OpenRouter activity for requests that reached the provider. Fix the issue and
+push a new commit to retry.
