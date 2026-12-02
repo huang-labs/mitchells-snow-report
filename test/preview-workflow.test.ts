@@ -521,3 +521,61 @@ it.each([
     expect(fetchImpl).toHaveBeenCalledOnce();
   },
 );
+
+it("retries a dropped preview KV write and a timed-out read with the same requests", async () => {
+  vi.useFakeTimers();
+  try {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockRejectedValueOnce(new TypeError("fetch failed", { cause: { code: "UND_ERR_SOCKET" } }))
+      .mockResolvedValueOnce(Response.json({ success: true }))
+      .mockRejectedValueOnce(new TypeError("fetch failed", { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } }))
+      .mockResolvedValueOnce(new Response("bytes"));
+    const storage = new PreviewStorage(new Cloudflare("account", "credential", fetchImpl), namespace, 12);
+    const outcome = (async () => {
+      await storage.put("plume-panel:first", "bytes");
+      return new TextDecoder().decode((await storage.get("plume-panel:first"))!);
+    })();
+    await Promise.all([expect(outcome).resolves.toBe("bytes"), vi.runAllTimersAsync()]);
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+    expect(fetchImpl.mock.calls.map(([url, init]) => [url, init?.method, init?.body])).toEqual([
+      [expect.any(String), "PUT", "bytes"],
+      [fetchImpl.mock.calls[0][0], "PUT", "bytes"],
+      [fetchImpl.mock.calls[0][0], undefined, undefined],
+      [fetchImpl.mock.calls[0][0], undefined, undefined],
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not retry namespace creation after a dropped response", async () => {
+  const fetchImpl = vi.fn<typeof fetch>().mockRejectedValue(
+    new TypeError("fetch failed", { cause: { code: "UND_ERR_SOCKET" } }),
+  );
+  const cf = new Cloudflare("account", "credential", fetchImpl);
+  await expect(cf.response("/storage/kv/namespaces", { method: "POST" })).rejects.toThrow("fetch failed");
+  expect(fetchImpl).toHaveBeenCalledOnce();
+});
+
+it("retries a KV read when the socket drops after the response headers arrive", async () => {
+  vi.useFakeTimers();
+  try {
+    const brokenBody = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.error(new TypeError("terminated", { cause: { code: "UND_ERR_SOCKET" } }));
+      },
+    });
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(brokenBody))
+      .mockResolvedValueOnce(new Response("complete"));
+    const storage = new PreviewStorage(new Cloudflare("account", "credential", fetchImpl), namespace, 12);
+    const outcome = storage.get("plume-panel:first");
+    await Promise.all([
+      expect(outcome).resolves.toEqual(new TextEncoder().encode("complete").buffer),
+      vi.runAllTimersAsync(),
+    ]);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});

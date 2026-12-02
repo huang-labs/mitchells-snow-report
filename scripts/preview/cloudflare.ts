@@ -27,17 +27,7 @@ export class Cloudflare {
     init: RequestInit = {},
     missingOk = false,
   ): Promise<Response> {
-    const response = await this.fetchImpl(
-      `https://api.cloudflare.com/client/v4/accounts/${this.account}${path}`,
-      {
-        ...init,
-        headers: {
-          ...Object.fromEntries(new Headers(init.headers)),
-          Authorization: `Bearer ${this.token}`,
-        },
-        signal: AbortSignal.timeout(120_000),
-      },
-    );
+    const response = await this.fetchResponse(path, init);
     if (missingOk && response.status === 404) return response;
     if (!response.ok) {
       // Report the actual status and API error, without printing request headers or credentials.
@@ -51,6 +41,44 @@ export class Cloudflare {
       );
     }
     return response;
+  }
+
+  private async fetchResponse(path: string, init: RequestInit): Promise<Response> {
+    const method = init.method ?? "GET";
+    // KV reads and writes of the same value and expiration can be replayed.
+    const repeatable = path.startsWith("/storage/kv/namespaces/") &&
+      (method === "GET" || method === "PUT");
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const response = await this.fetchImpl(
+          `https://api.cloudflare.com/client/v4/accounts/${this.account}${path}`,
+          {
+            ...init,
+            headers: {
+              ...Object.fromEntries(new Headers(init.headers)),
+              Authorization: `Bearer ${this.token}`,
+            },
+            signal: AbortSignal.timeout(120_000),
+          },
+        );
+        // Fetch resolves at headers. Read successful KV bodies before ending the attempt.
+        if (!repeatable || !response.ok || response.body === null) return response;
+        return new Response(await response.arrayBuffer(), {
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers,
+        });
+      } catch (error) {
+        const cause = error instanceof TypeError ? error.cause : undefined;
+        const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
+        if (!repeatable || attempt >= 2 || (code !== "UND_ERR_SOCKET" && code !== "UND_ERR_CONNECT_TIMEOUT"))
+          throw error;
+
+        const delay = 1000 * 2 ** attempt;
+        console.warn(`Cloudflare preview KV ${method}: ${code}, retrying in ${delay / 1000}s (${attempt + 1}/2)`);
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
   }
 
   async json<T>(path: string, init?: RequestInit): Promise<T> {
