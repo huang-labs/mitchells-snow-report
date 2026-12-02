@@ -109,7 +109,7 @@ GitHub. Automatic session resumption requires a host such as T3 with PR watches.
 
 ## Model and operational limits
 
-The policy in `.pr_agent.toml` requests high reasoning effort through OpenRouter
+The policy in `.pr_agent.toml` uses PR-Agent's default reasoning effort
 and caps reviews at a 131,072-token context budget with a 65,536-token completion
 allowance shared by reasoning and the final review. Check OpenRouter request
 usage and the finish reason when diagnosing an empty response. Each model call
