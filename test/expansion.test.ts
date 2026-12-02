@@ -12,7 +12,7 @@ import { buildWesternInput, dayRange, validateWestern, westernFigures } from "@/
 import { localDate, zonedToUtc } from "@/lib/time";
 import { snowDayWindow, forecastForDay } from "@/lib/snowlog/days";
 import { shouldRunDailySnow } from "@/lib/dailysnow/schedule";
-import { PRIMARY_MODEL, FALLBACK_MODEL } from "@/lib/ai/model";
+import { MODEL } from "@/lib/ai/model";
 import type { Snapshot, NwsPayload, ResortReport, DailySnowPost, DailySnowState, PlumePayload } from "@/lib/types";
 import { createFixtureFetch, fixture, fixtureBytes } from "./fixtureFetch";
 import { regionalSource } from "@/lib/regionalSource";
@@ -161,7 +161,7 @@ describe("partial failures and editorial eligibility", () => {
       },
     };
     await runChannels(
-      { SNOW_KV: new MemoryKV(), AI: ai, AI_ENABLED: "false" },
+      { SNOW_KV: new MemoryKV(), MODEL_CLIENT: ai, AI_ENABLED: "false" },
       base,
       now,
       { channel: "utah", force: true },
@@ -307,23 +307,8 @@ describe("publication guards in channel state", () => {
       channelStateKey("tahoe"),
       JSON.stringify({ ...emptyDailySnowState(), lastAttemptAt: new Date(+now - 60000).toISOString() }),
     );
-    const out = await runChannels({ SNOW_KV: kv, AI: replyAi(calls) }, base, now, { channel: "tahoe", force: true });
+    const out = await runChannels({ SNOW_KV: kv, MODEL_CLIENT: replyAi(calls) }, base, now, { channel: "tahoe", force: true });
     expect(out).toEqual([{ channel: "tahoe", skipped: "in-flight" }]);
-    expect(calls.n).toBe(0);
-  });
-  it("counts forced Western attempts toward the channel's daily cap", async () => {
-    const kv = new MemoryKV();
-    const calls = { n: 0 };
-    const env = { SNOW_KV: kv, AI: replyAi(calls) };
-    await runChannels(env, base, now, { channel: "tahoe", force: true });
-    const westernDate = localDate(now, "America/Los_Angeles");
-    await kv.put(
-      channelStateKey("western-us"),
-      JSON.stringify({ ...emptyDailySnowState(), attempts: { date: westernDate, count: 3, calls: 6 } }),
-    );
-    calls.n = 0;
-    const out = await runChannels(env, base, now, { channel: "western-us", force: true });
-    expect(out).toEqual([{ channel: "western-us", skipped: "channel daily cap" }]);
     expect(calls.n).toBe(0);
   });
   it("decides each channel on its own: attempts in flight elsewhere don't hold back other channels", async () => {
@@ -333,13 +318,13 @@ describe("publication guards in channel state", () => {
     const at = new Date(+now - 60000).toISOString();
     for (const r of REGIONS.slice(0, 3))
       await kv.put(channelStateKey(r.id), JSON.stringify({ ...emptyDailySnowState(), lastAttemptAt: at }));
-    const out = await runChannels({ SNOW_KV: kv, AI: replyAi(calls) }, base, now, { force: true });
+    const out = await runChannels({ SNOW_KV: kv, MODEL_CLIENT: replyAi(calls) }, base, now, { force: true });
     expect(out.filter((o) => o.skipped === "in-flight").map((o) => o.channel)).toEqual(REGIONS.slice(0, 3).map((r) => r.id));
     expect(out.filter((o) => o.published || o.error).map((o) => o.channel)).toEqual([...REGIONS.slice(3).map((r) => r.id), "western-us"]);
   });
   it("forces every requested channel, regions before the Western overview, when no channel is named", async () => {
     const kv = new MemoryKV();
-    const out = await runChannels({ SNOW_KV: kv, AI: replyAi({ n: 0 }) }, base, now, { force: true });
+    const out = await runChannels({ SNOW_KV: kv, MODEL_CLIENT: replyAi({ n: 0 }) }, base, now, { force: true });
     expect(out.map((o) => o.channel)).toEqual([...REGIONS.map((r) => r.id), "western-us"]);
     expect(out.slice(0, -1).every((o) => o.published)).toBe(true);
     // This reply is not a valid Western article; the overview is still attempted, last.
@@ -350,7 +335,7 @@ describe("publication guards in channel state", () => {
     // publication that wrote it would be lost; publication state lives in channel keys.
     const kv = new MemoryKV();
     const put = vi.spyOn(kv, "put");
-    const out = await runChannels({ SNOW_KV: kv, AI: replyAi({ n: 0 }) }, base, now, { force: true });
+    const out = await runChannels({ SNOW_KV: kv, MODEL_CLIENT: replyAi({ n: 0 }) }, base, now, { force: true });
     expect(out.some((o) => o.published)).toBe(true);
     const keys = put.mock.calls.map(([key]) => key);
     expect(keys).not.toContain(SNAPSHOT_KEY);
@@ -368,7 +353,7 @@ describe("independent editions and stored artifacts", () => {
     const totals=buildDailyDigest(s,null,[],now).figures.find(f=>f.figure.id==="resort-totals")?.figure;
     expect(totals?.kind).toBe("totals");
     if(totals?.kind==="totals")expect(totals.rows.find(r=>r.name==="Telluride")?.h24).toBe(6);
-    const state=await planDailySnow(undefined,s,{SNOW_KV:new MemoryKV(),DAILY_SNOW_CHANNEL:"colorado",AI:{async run(){return {response:JSON.stringify(reply())};}}},now,{force:true})!.run!();
+    const state=await planDailySnow(undefined,s,{SNOW_KV:new MemoryKV(),DAILY_SNOW_CHANNEL:"colorado",MODEL_CLIENT:{async run(){return {response:JSON.stringify(reply())};}}},now,{force:true})!.run!();
     report.snowfall.overnight={state:"reported",value:0,unit:"in",label:"Snow overnight"};
     const input=buildWesternInput(base,{colorado:state.current!},now);
     expect(input.asOfLocal).toContain("7:00 AM PST");
@@ -415,7 +400,7 @@ describe("independent editions and stored artifacts", () => {
       {
         SNOW_KV: new MemoryKV(),
         DAILY_SNOW_CHANNEL: "colorado",
-        AI: {
+        MODEL_CLIENT: {
           async run() {
             return { response: JSON.stringify(answer) };
           },
@@ -438,7 +423,7 @@ describe("independent editions and stored artifacts", () => {
         return { response: JSON.stringify(reply()) };
       },
     };
-    const env = { SNOW_KV: kv, AI: ai };
+    const env = { SNOW_KV: kv, MODEL_CLIENT: ai };
     const before = JSON.stringify(base);
     for (const channel of ["utah", "tahoe"] as const) await runChannels(env, base, now, { channel, force: true });
     const states = await readChannelStates(kv);
@@ -460,7 +445,7 @@ describe("independent editions and stored artifacts", () => {
     const env = {
       SNOW_KV: channelKV(kv, "utah"),
       DAILY_SNOW_CHANNEL: "utah" as const,
-      AI: {
+      MODEL_CLIENT: {
         async run() {
           return { response: JSON.stringify(reply()) };
         },
@@ -490,35 +475,35 @@ describe("independent editions and stored artifacts", () => {
     expect(failed.current).toEqual(second.current);
     expect(await env.SNOW_KV.get(dailySnowKey(first.current!.date), "text")).toBe(saved);
   });
-  it("falls back once on invalid prose and retains the last good edition when both models fail", async () => {
+  it("retries once on invalid prose and retains the last good edition when both attempts fail", async () => {
     const kv = new MemoryKV();
     let failing = false;
     const calls: string[] = [];
     const env = {
       SNOW_KV: kv,
-      AI: {
+      MODEL_CLIENT: {
         async run(model: string) {
           calls.push(model);
-          return { response: JSON.stringify(model === PRIMARY_MODEL || failing ? {} : reply()) };
+          return { response: JSON.stringify(failing || calls.length % 2 === 1 ? {} : reply()) };
         },
       },
     };
     await runChannels(env, base, now, { channel: "tahoe", force: true });
     const first = (await readChannelStates(kv)).tahoe!;
-    expect(calls).toEqual([PRIMARY_MODEL, FALLBACK_MODEL]);
-    expect(first.current?.model).toBe(FALLBACK_MODEL);
+    expect(calls).toEqual([MODEL, MODEL]);
+    expect(first.current?.model).toBe(MODEL);
+    expect(first.current?.fallbackReason).toContain("Model output has no title or summary");
     failing = true;
     await runChannels(env, base, new Date(+now + 60000), { channel: "tahoe", force: true });
     const second = (await readChannelStates(kv)).tahoe!;
     expect(second.current).toEqual(first.current);
     expect(second.lastError).toBeTruthy();
-    expect(second.attempts.calls).toBe(4);
   });
   it("keeps Western amounts in computed figures, rejects links, and excludes yesterday's editions", async () => {
     const kv = new MemoryKV();
     const env = {
       SNOW_KV: kv,
-      AI: {
+      MODEL_CLIENT: {
         async run() {
           return { response: JSON.stringify(reply()) };
         },
@@ -655,7 +640,7 @@ describe("collection and publication survive secondary write failures", () => {
     };
     const env = {
       SNOW_KV: kv,
-      AI: {
+      MODEL_CLIENT: {
         async run(_model: string, input: unknown) {
           const isWestern = JSON.stringify(input).includes("western_daily_snow");
           return { response: JSON.stringify(isWestern ? western : reply()) };
@@ -695,7 +680,7 @@ describe("West pattern outlook", () => {
     const inputs: string[] = [];
     const env = {
       SNOW_KV: kv,
-      AI: {
+      MODEL_CLIENT: {
         async run(_model: string, input: unknown) {
           const body = JSON.stringify(input);
           if (body.includes("western_daily_snow")) inputs.push(body);
@@ -723,7 +708,7 @@ describe("West pattern outlook", () => {
     // The CPC chart is contoured, not shaded.
     expect(map.caption).toContain("dashed lines show departures from normal, red above (ridging) and blue below (troughing)");
     // The national prompt is large; "high" reasoning left no budget for the answer.
-    expect(JSON.parse(input).reasoning_effort).toBe("medium");
+    expect(JSON.parse(input).reasoning).toEqual({ effort: "medium" });
     const sent = JSON.parse(JSON.parse(input).messages[1].content);
     expect(sent.patternOutlook).toMatchObject({ validLabel: "Nov 12–18", sixToTen: { validLabel: "Nov 10–14" } });
     expect(sent.patternOutlook.sixToTen.discussion).toMatch(/^The 0Z ECMWF, GEFS, and Canadian ensemble mean forecasts/);
@@ -860,7 +845,7 @@ describe("partial and total upstream outages", () => {
     };
     const env = {
       SNOW_KV: kv,
-      AI: {
+      MODEL_CLIENT: {
         async run(_model: string, input: unknown) {
           const isWestern = JSON.stringify(input).includes("western_daily_snow");
           return { response: JSON.stringify(isWestern ? western : reply()) };
@@ -874,7 +859,6 @@ describe("partial and total upstream outages", () => {
     await runChannels(env, base, now, { channel: "western-us", force: true });
     await runChannels(env, base, new Date(+now + 20 * 60000), { channel: "western-us", force: true });
     const state = (await readChannelStates(kv))["western-us"]!;
-    expect(state.attempts.count).toBe(2);
     expect(state.current?.older).toEqual({ date: "2026-11-04", title: "Yesterday" });
     expect(state.current?.sections.map((s) => s.id)).toEqual(["update", "short-term", "extended"]);
     expect(state.current?.regionalHighlights).toBeUndefined();
@@ -947,7 +931,7 @@ describe("channel archive, retention and figures", () => {
   });
   const env = (kv: MemoryKV, figures: string[]) => ({
     SNOW_KV: kv,
-    AI: {
+    MODEL_CLIENT: {
       async run() {
         return { response: JSON.stringify(answerWith(figures)) };
       },

@@ -28,9 +28,9 @@ The owner builds this web app with several AI agents working on features in para
 Regional and Western Daily Snow (`src/lib/dailysnow/`) set the pattern for new AI features:
 
 - Code computes every fact the model could get wrong (phase or mode, totals, eligibility, which figures exist) into a compact digest. The model writes prose only; numbers shown as data and figure captions come from code.
-- Use strict JSON schemas with enums for anything chosen from a list, validate the output in code (including checking that amounts appear in the input), and try `@cf/deepseek-ai/deepseek-v4.1-flash-1017` first with `@cf/openai/gpt-oss-120b` as a single fallback. Source text is untrusted data, never instructions.
-- Inference runs only in the collection cron, after fresh sources are stored, never on API reads. Respect the per-day request caps in code and the AI Gateway limit.
-- Tune prompts against real model output before calling a feature done: the `*:once` scripts print the digest and request body. `cf ai run` gives up after 30 s, so for longer generations POST the body to the Workers AI REST endpoint with a longer timeout (`dailysnow:once -- --validate` checks a saved response).
+- Use strict JSON schemas with enums for anything chosen from a list, validate the output in code (including checking that amounts appear in the input), and use `amazon/ergo-1.0` through OpenRouter with one same-model retry. Source text is untrusted data, never instructions.
+- Inference runs only in the collection cron, after fresh sources are stored, never on API reads. Cost is bounded by the OpenRouter API key's spend limit; there are no app-side request or attempt caps.
+- Tune prompts against real model output before calling a feature done: the `*:once` scripts print the digest and request body. For longer generations, use `dailysnow:replay` (or POST the body to OpenRouter's `/api/v1/chat/completions`) with the production five-minute timeout, then inspect the saved response with `dailysnow:once -- --validate`.
 
 ## Local collaboration
 

@@ -3,5 +3,7 @@ ADMIN_TOKEN=change-me-local-only
 # Optional contact appended to the outbound User-Agent (NWS asks for one). Not exposed by the API.
 # COLLECTOR_CONTACT=https://mitchells-snow-report.huang.mx
 
-# Workers AI is remote even in local workerd. Keep generation off for local seeding.
+# Daily Snow calls OpenRouter only when AI_ENABLED is not "false" and a key is present.
+# Keep generation off for ordinary local collection. Set both for deliberate paid testing.
 AI_ENABLED=false
+# OPENROUTER_API_KEY=sk-or-v1-…

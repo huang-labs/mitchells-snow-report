@@ -1,18 +1,32 @@
 /**
- * The model call shared by every AI feature: one request body shape, the
- * primary model with one fallback, a timeout per attempt, and output parsing.
- * Features supply the prompts, the JSON schema and a validator.
+ * The model call shared by every AI feature: one OpenRouter request body shape,
+ * one retry, a timeout per attempt, and output parsing. Features supply the
+ * prompts, the JSON schema and a validator.
  */
 
-/** Minimal Workers AI binding surface (Cloudflare `Ai` satisfies it). */
-export interface AiLike {
-  run(model: string, input: Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown>;
+/** Amazon's Ergo 1.0, served through OpenRouter. */
+export const MODEL = "amazon/ergo-1.0";
+/** One retry after a timeout, API error or invalid structured output. */
+export const MODEL_ATTEMPTS = 2;
+const DEFAULT_OPENROUTER_URL = "https://openrouter.ai/api/v1";
+const SITE_URL = "https://mitchells-snow-report.huang.mx";
+
+export interface ModelRunOptions {
+  timeoutMs?: number;
 }
 
-export const PRIMARY_MODEL = "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
-/** Different model family, used once if the primary fails or returns invalid output. */
-export const FALLBACK_MODEL = "@cf/openai/gpt-oss-120b";
-export const MODELS = [PRIMARY_MODEL, FALLBACK_MODEL] as const;
+/** Minimal model surface. Production uses OpenRouter; tests may inject one. */
+export interface ModelClient {
+  run(model: string, input: Record<string, unknown>, options?: ModelRunOptions): Promise<unknown>;
+}
+
+/** Runtime configuration for model access. The API key is a Worker secret. */
+export interface ModelEnv {
+  /** Test/tooling seam; production leaves this unset and uses OPENROUTER_API_KEY. */
+  MODEL_CLIENT?: ModelClient;
+  OPENROUTER_API_KEY?: string;
+  OPENROUTER_BASE_URL?: string;
+}
 
 export interface ChatRequest {
   system: string;
@@ -20,33 +34,93 @@ export interface ChatRequest {
   /** Name and strict JSON schema of the structured output. */
   schemaName: string;
   schema: Record<string, unknown>;
-  temperature: number;
   /** Output budget, reasoning included. */
   maxTokens: number;
   /**
-   * Overrides each model's default level. Reasoning shares `maxTokens` with the
-   * answer, so a large prompt can need a lower level to leave room for the JSON.
+   * Reasoning shares `maxTokens` with the answer, so a large prompt can need a
+   * lower level to leave room for the JSON.
    */
   reasoningEffort?: "low" | "medium" | "high";
 }
 
 /**
- * Workers AI request body. DeepSeek already defaults to "high"; gpt-oss-120b
- * keeps its "medium" default, which is the better latency/quality trade for a
- * fallback. Both models reason, so neither level disables it. A request's
- * `reasoningEffort` replaces the default for both models.
+ * OpenRouter Chat Completions body. Ergo reasons mandatorily, so reasoning is
+ * explicit. Requiring advertised parameters keeps strict JSON requests away
+ * from providers that cannot honor them. Temperature is intentionally omitted:
+ * the Amazon Bedrock endpoints do not advertise it.
  */
 export function chatInput(model: string, req: ChatRequest): Record<string, unknown> {
   return {
+    model,
     messages: [
       { role: "system", content: req.system },
       { role: "user", content: req.user },
     ],
     response_format: { type: "json_schema", json_schema: { name: req.schemaName, strict: true, schema: req.schema } },
-    temperature: req.temperature,
     max_tokens: req.maxTokens,
-    reasoning_effort: req.reasoningEffort ?? (model === PRIMARY_MODEL ? "high" : "medium"),
+    reasoning: { effort: req.reasoningEffort ?? "high" },
+    provider: { require_parameters: true },
   };
+}
+
+function errorDetail(body: unknown): string {
+  if (body && typeof body === "object") {
+    const error = (body as { error?: unknown }).error;
+    if (typeof error === "string") return error.slice(0, 300);
+    if (error && typeof error === "object") {
+      const message = (error as { message?: unknown }).message;
+      const metadata = (error as { metadata?: unknown }).metadata;
+      return [
+        typeof message === "string" ? message : undefined,
+        metadata === undefined ? undefined : JSON.stringify(metadata),
+      ].filter(Boolean).join(" ").slice(0, 300);
+    }
+  }
+  return typeof body === "string" && body.trim() ? body.trim().slice(0, 300) : "no error detail";
+}
+
+/** A direct OpenRouter client. No Cloudflare AI binding or AI Gateway is involved. */
+export function createOpenRouterClient(
+  apiKey: string,
+  opts: { baseUrl?: string; fetchImpl?: typeof fetch; referer?: string; title?: string } = {},
+): ModelClient {
+  const base = (opts.baseUrl ?? DEFAULT_OPENROUTER_URL).replace(/\/$/, "");
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  return {
+    async run(model, input, runOpts) {
+      const response = await fetchImpl(`${base}/chat/completions`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          "HTTP-Referer": opts.referer ?? SITE_URL,
+          "X-OpenRouter-Title": opts.title ?? "Mitchell's Snow Report",
+        },
+        body: JSON.stringify({ ...input, model }),
+        signal: runOpts?.timeoutMs ? AbortSignal.timeout(runOpts.timeoutMs) : undefined,
+      });
+      const text = await response.text();
+      let body: unknown = text;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        // The HTTP error or responseJson below reports the useful part.
+      }
+      if (!response.ok) throw new Error(`OpenRouter HTTP ${response.status}: ${errorDetail(body)}`);
+      return body;
+    },
+  };
+}
+
+export function hasModel(env: ModelEnv): boolean {
+  return Boolean(env.MODEL_CLIENT || env.OPENROUTER_API_KEY);
+}
+
+/** Use an injected test/tool client when present, otherwise the Worker's OpenRouter secret. */
+export function resolveModel(env: ModelEnv, fetchImpl?: typeof fetch): ModelClient | undefined {
+  if (env.MODEL_CLIENT) return env.MODEL_CLIENT;
+  if (!env.OPENROUTER_API_KEY) return undefined;
+  return createOpenRouterClient(env.OPENROUTER_API_KEY, { baseUrl: env.OPENROUTER_BASE_URL, fetchImpl });
 }
 
 interface ChatResult {
@@ -75,7 +149,7 @@ function emptyResultDetail(r: ChatResult | undefined): string {
   return parts.length ? ` (${parts.join(", ")})` : "";
 }
 
-/** Extract the JSON object from a chat-completions or Workers AI `response` result. */
+/** Extract the JSON object from an OpenRouter chat-completions result. */
 export function responseJson(res: unknown): unknown {
   const r = res as ChatResult | undefined;
   const content = r?.choices?.[0]?.message?.content ?? r?.response;
@@ -101,18 +175,17 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 export interface ModelResult<T> {
   value: T;
   model: string;
-  /** Set when the fallback answered: why the primary didn't. */
-  fallbackReason?: string;
+  /** Set when the retry answered: why the first request didn't. */
+  retryReason?: string;
 }
 
 /**
- * Ask the primary model, then the fallback once. A timeout, an upstream error,
+ * Ask Ergo, then retry the same model once. A timeout, an upstream error,
  * unparseable JSON or a `validate` throw all count as a failure. Throws with
- * both errors when neither model gives a valid answer.
+ * both errors when neither attempt gives a valid answer.
  */
-export async function askWithFallback<T>(opts: {
-  ai: AiLike;
-  gatewayId: string | undefined;
+export async function askModel<T>(opts: {
+  ai: ModelClient;
   /** Request body for one model. */
   input: (model: string) => Record<string, unknown>;
   validate: (raw: unknown) => T;
@@ -121,14 +194,13 @@ export async function askWithFallback<T>(opts: {
   label: string;
 }): Promise<ModelResult<T>> {
   const errors: string[] = [];
-  const runOptions = opts.gatewayId ? { gateway: { id: opts.gatewayId, skipCache: true } } : {};
-  for (const model of MODELS) {
+  for (let attempt = 0; attempt < MODEL_ATTEMPTS; attempt++) {
     try {
-      const res = await withTimeout(opts.ai.run(model, opts.input(model), runOptions), opts.timeoutMs);
+      const res = await withTimeout(opts.ai.run(MODEL, opts.input(MODEL), { timeoutMs: opts.timeoutMs }), opts.timeoutMs);
       const value = opts.validate(responseJson(res));
-      return errors.length ? { value, model, fallbackReason: errors.join(" | ").slice(0, 500) } : { value, model };
+      return errors.length ? { value, model: MODEL, retryReason: errors.join(" | ").slice(0, 500) } : { value, model: MODEL };
     } catch (e) {
-      const message = `${model}: ${e instanceof Error ? e.message : String(e)}`;
+      const message = `${MODEL}: ${e instanceof Error ? e.message : String(e)}`;
       console.warn(`${opts.label}: ${message}`);
       errors.push(message);
     }

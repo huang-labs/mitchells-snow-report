@@ -3,7 +3,7 @@
  * --now, --model, --digest, --save-digest and --validate retain their usual meanings.
  */
 import { readFileSync, writeFileSync } from "node:fs";
-import { PRIMARY_MODEL, responseJson } from "../src/lib/ai/model";
+import { MODEL, responseJson } from "../src/lib/ai/model";
 import { channelById } from "../src/lib/catalog";
 import { historyEntry } from "../src/lib/dailysnow/continuity";
 import { buildDailyDigest } from "../src/lib/dailysnow/digest";
@@ -25,7 +25,7 @@ const report=await response.json() as ReportResponse;
 // The same inputs collection hands to runChannels: sources plus per-area storm memory and operating history.
 let snapshot:Snapshot={schemaVersion:1,writtenAt:report.snapshotWrittenAt??now.toISOString(),sources:report.sources,areaStorms:report.areaStorms,resortLastOperatingAt:report.resortLastOperatingAt};
 if(!report.areaStorms||!report.resortLastOperatingAt)console.error("warning: this report predates exposed storm memory; area storm recaps and operating history are missing from the digest");
-const model=arg("--model")??PRIMARY_MODEL;
+const model=arg("--model")??MODEL;
 const saved=arg("--validate"),saveTo=arg("--save-digest");
 if(channel.id==="western-us"){
   const editions=Object.fromEntries(Object.entries(report.dailySnows??{}).filter(([key,value])=>key!=="western-us"&&value)) as Partial<Record<RegionId,DailySnowPost>>;

@@ -51,7 +51,7 @@ function setup() {
   const prompts: string[] = [];
   const env: PublisherEnv = {
     SNOW_KV: new MemoryKV(),
-    AI: {
+    MODEL_CLIENT: {
       async run(_model: string, input: unknown) {
         prompts.push(JSON.stringify(input));
         return { response: JSON.stringify(reply(prompts.length === 1 ? "Morning Edition" : "Storm Update")) };
@@ -102,7 +102,7 @@ describe("storm update due", () => {
   });
   const state = (p: DailySnowPost, patch: Partial<DailySnowState> = {}): DailySnowState => ({
     ...emptyDailySnowState(), current: p, lastAttemptAt: p.generatedAt, lastFinishedAt: p.generatedAt,
-    attempts: { date: "2026-11-05", count: 1, calls: 2 }, ...patch,
+    ...patch,
   });
   const rise = (inches: number): RegionalSignals => ({ newSnow: { alta: inches }, settling: [] });
 
@@ -117,9 +117,8 @@ describe("storm update due", () => {
     expect(stormUpdateDue(state(p), rise(3), now, "utah")).toMatch(/Alta 3″ \(0″/);
   });
 
-  it("respects the cutoff, caps, retries, settling reports and other days", () => {
+  it("respects the cutoff, retries, settling reports and other days", () => {
     expect(stormUpdateDue(state(post()), rise(9), new Date("2026-11-05T18:00:00Z"), "utah")).toBeNull(); // 11 AM
-    expect(stormUpdateDue(state(post(), { attempts: { date: "2026-11-05", count: 3, calls: 6 } }), rise(9), now, "utah")).toBeNull();
     expect(stormUpdateDue(state(post(), { lastError: "x", lastAttemptAt: later(-5).toISOString() }), rise(9), now, "utah")).toBeNull();
     expect(stormUpdateDue(state(post(), { lastError: "x", lastAttemptAt: later(-10).toISOString(), lastFinishedAt: later(-9).toISOString() }), rise(9), now, "utah")).not.toBeNull();
     expect(stormUpdateDue(state(post()), { newSnow: { alta: 9 }, settling: ["Alta"] }, now, "utah")).toBeNull();
@@ -130,7 +129,7 @@ describe("storm update due", () => {
 
 describe("settling hold", () => {
   it("skips a morning edition while a report newly conflicts, then posts at 8 AM", async () => {
-    const env: PublisherEnv = { SNOW_KV: new MemoryKV(), AI: { async run() { return { response: JSON.stringify(reply("Colorado")) }; } } };
+    const env: PublisherEnv = { SNOW_KV: new MemoryKV(), MODEL_CLIENT: { async run() { return { response: JSON.stringify(reply("Colorado")) }; } } };
     const publisher = new ChannelPublisher("colorado", new MemoryChannelStorage(), env, { snapshot: async () => base, editions: async () => ({}) });
     // 7:30 AM MST, Telluride's conflicting report was published at 7:20 AM.
     const early = new Date("2026-11-05T14:30:00Z");
@@ -161,7 +160,7 @@ describe("storm update edition", () => {
     expect(await publisher.runPending()).toEqual({ channel: "utah", published: "2026-11-05" });
     const update = (await publisher.state()).current!;
     expect(update).toMatchObject({ trigger: STORM_UPDATE_TRIGGER, title: "Storm Update", firstPostedAt: morning.generatedAt, generatedAt: later(35).toISOString() });
-    expect((await publisher.state()).attempts).toEqual({ date: "2026-11-05", count: 2, calls: 4 });
+    expect((await publisher.state()).lastAttemptAt).toBe(later(35).toISOString());
     expect((await publisher.state()).history.filter((h) => h.date === "2026-11-05")).toHaveLength(1);
     // The model is told what changed and sees this morning's text.
     const prompt = prompts.at(-1)!;
@@ -184,6 +183,6 @@ describe("storm update edition", () => {
     expect(await publisher.runPending()).toEqual({ channel: "utah", skipped: "storm update no longer due" });
     const s = await publisher.state();
     expect(s.current?.trigger).toBe("morning");
-    expect(s.attempts).toEqual({ date: "2026-11-05", count: 1, calls: 2 });
+    expect(s.lastAttemptAt).toBe(now.toISOString());
   });
 });

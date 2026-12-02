@@ -211,17 +211,16 @@ later that morning.
 
 ### 5. Generation coordination and limits
 
-Keep `@cf/deepseek-ai/deepseek-v4.1-flash-1017` as primary and
-`@cf/openai/gpt-oss-120b` as the single fallback. Models write prose; code
-computes facts, eligibility, phases, totals, figure captions, and availability.
-Use strict schemas and validation.
+Use [Amazon Ergo 1.0](https://openrouter.ai/amazon/ergo-1.0) through OpenRouter,
+with one same-model retry for a timeout, API error or invalid result. The model
+writes prose; code computes facts, eligibility, phases, totals, figure captions,
+and availability. Use strict schemas and validation. The OpenRouter API key's
+spend limit is the cost control; no app-side request or attempt caps remain.
 
-Allow up to **three attempts per channel per local day**, with at most one
-fallback per attempt. Manual attempts count toward the limits. Reserve fallback
-capacity before starting an attempt. A dedicated AI Gateway caps total model
-requests at **64 per sliding day** across channels.
+Allow the scheduled morning attempt, ten-minute retries and one storm update per
+channel per local day. Manual attempts use the same in-flight protection.
 
-Record attempts, in-flight status and request counts in each channel's KV state,
+Record attempts, in-flight status and failures in each channel's KV state,
 following the original single-edition pattern; no separate lock or coordinator.
 Forced manual runs pass the same checks. The collection cron continues to execute
 inference after fresh sources are stored; API reads never generate. Keep
@@ -230,8 +229,9 @@ overlapping completions cannot erase another region's publication.
 
 *Revised during review:* the approved design specified a Durable Object
 coordinator for atomic reservations. It duplicated limits already held in
-channel state, the Gateway enforces the global ceiling, and the races it closed
-are narrow, so it was removed before production deployment.
+channel state, the then-current AI Gateway enforced the global ceiling, and the
+races it closed are narrow, so it was removed before production deployment. The
+later OpenRouter migration removed the Gateway and app-side request caps too.
 
 ### 6. UI, branding, and deployment
 
@@ -243,7 +243,7 @@ Update the masthead, metadata, share assets, package identity, theme-storage
 prefix, collector contact, deployment configuration, and documentation to
 Mitchell's branding.
 
-Create separate Mitchell's Worker, KV, and AI Gateway
+Create separate Mitchell's Worker and KV
 resources. Configure `mitchells-snow-report.huang.mx`. Use isolated preview
 storage seeded through the real collection path so the PR preview can demonstrate
 the feature before production begins collecting.
@@ -275,10 +275,10 @@ after extracting the shared factual logic. Resort camera collection remains.
   missing values, zeros, ranges, and selected reporting locations.
 - Test NWS point/station failure isolation, region and forecast-area storm
   separation, local calendars, DST, channel-specific archives and images, and
-  concurrent generation limits including manual attempts.
-- Run real primary-model output through all nine channels and exercise fallback
-  behavior on representative cases. Review attribution and forecast windows as
-  well as schema validity; number presence alone cannot prove semantic accuracy.
+  concurrent generation guards including manual attempts.
+- Run real Ergo output through all nine channels and exercise the same-model
+  retry on representative cases. Review attribution and forecast windows as well
+  as schema validity; number presence alone cannot prove semantic accuracy.
 - Run tests, typecheck, build, Worker smoke checks, and `git diff --check`.
 - Check phone and ordinary laptop layouts, both themes, keyboard navigation,
   selectors, archives, and missing/stale states.

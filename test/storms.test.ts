@@ -5,7 +5,7 @@ import { buildDailyDigest } from "@/lib/dailysnow/digest";
 import { archiveStorms, trackStorms } from "@/lib/dailysnow/storm-store";
 import { advanceStormTracking, mergeStormTracking, seedStormTracking, stormDigest, stormForPost, stormKey } from "@/lib/dailysnow/storms";
 import { askDailySnow, buildModelInput, validateDailySnow } from "@/lib/dailysnow/llm";
-import { PRIMARY_MODEL } from "@/lib/ai/model";
+import { MODEL } from "@/lib/ai/model";
 import { MemoryKV, readSnapshot, writeSnapshot } from "@/lib/store";
 import type { DailySnowPost, NwsPayload, PrimaryResortId, ResortCamsPayload, ResortReport, Snapshot } from "@/lib/types";
 import { createFixtureFetch } from "./fixtureFetch";
@@ -277,12 +277,12 @@ describe("persistent storm observations", () => {
       if (!messages[1].content.includes("Write today's Daily Snow")) throw new Error("pick is not under test");
       return { response: JSON.stringify({ title: "A Dry Break", summary: "Alta reported 15″ for the storm. Dry weather follows.", sections: [{ id: "update", paragraphs: [{ text: "Alta's reported storm total remains 15″. The discussion expects dry weather.", figure: "none" }] }] }) };
     } };
-    let state=await planDailySnow(undefined,{...snapshot(48,{alta:{storm:0,h24:3,season:20},snowbird:{h48:12,season:30}}),stormTracking:monday},{SNOW_KV:kv,AI:ai},at(48),{force:true})!.run!();
+    let state=await planDailySnow(undefined,{...snapshot(48,{alta:{storm:0,h24:3,season:20},snowbird:{h48:12,season:30}}),stormTracking:monday},{SNOW_KV:kv,MODEL_CLIENT:ai},at(48),{force:true})!.run!();
     const post=state.current!;
     expect(post.stormRecap?.resorts[0].total?.amountIn).toBe(15);
     expect(post.figures["storm-recap"]).toMatchObject({ kind: "storm-recap", storm: post.stormRecap });
     expect(post.sections[0].paragraphs[0].text).toContain("The discussion expects");
-    state=await planDailySnow(state,{...snapshot(48,{alta:{storm:0,h24:3}}),stormTracking:monday},{SNOW_KV:kv,AI:ai},at(48),{force:true})!.run!();
+    state=await planDailySnow(state,{...snapshot(48,{alta:{storm:0,h24:3}}),stormTracking:monday},{SNOW_KV:kv,MODEL_CLIENT:ai},at(48),{force:true})!.run!();
     expect(state.current?.stormRecap?.id).toBe(post.stormRecap?.id);
     const archived = await kv.get(`dailysnow:v1:${post.date}`, "text");
     expect(JSON.parse(archived!).stormRecap).toEqual(post.stormRecap);
@@ -301,7 +301,7 @@ describe("persistent storm observations", () => {
     expect(JSON.stringify(buildModelInput("test", d))).toContain("storm-recap");
   });
 
-  it("keeps the primary model when prose distinguishes a rolling observation from a storm total", async () => {
+  it("keeps the first response when prose distinguishes a rolling observation from a storm total", async () => {
     const s = snapshot(0, { snowbird: { h48: 15 } });
     s.stormTracking = run(s);
     const d = buildDailyDigest(s, null, [], at(0)).digest;
@@ -314,9 +314,9 @@ describe("persistent storm observations", () => {
     const result = await askDailySnow({ async run(model) {
       calls.push(model);
       return { response: JSON.stringify(raw) };
-    } }, d, undefined);
-    expect(calls).toEqual([PRIMARY_MODEL]);
-    expect(result.fallbackReason).toBeUndefined();
+    } }, d);
+    expect(calls).toEqual([MODEL]);
+    expect(result.retryReason).toBeUndefined();
     expect(result.value.sections[0].paragraphs[0].text).toBe(text);
     expect(() => validateDailySnow({ ...raw, summary: "Snowbird reported 99″ over 48 hours." }, d)).toThrow(/not in the data/);
   });
@@ -336,7 +336,7 @@ describe("persistent storm observations", () => {
     await writeSnapshot(kv, s);
     const ids = ["nws-snow-lcc", "nws-snow-bcc", "nws-snow-level", "plume-slr-cln", "plume-slr-pkcu1", "stake-alta"];
     const ai = { async run() { return { response: JSON.stringify({ title: "Storm Recap", summary: "Alta reported 15″ for the storm.", sections: [{ id: "update", paragraphs: ids.map((figure) => ({ text: "Forecast guidance:", figure })) }] }) }; } };
-    const p=(await planDailySnow(undefined,s,{SNOW_KV:kv,AI:ai},START,{force:true})!.run!()).current!;
+    const p=(await planDailySnow(undefined,s,{SNOW_KV:kv,MODEL_CLIENT:ai},START,{force:true})!.run!()).current!;
     expect(Object.keys(p.figures)).toHaveLength(6);
     expect(p.figures["storm-recap"]).toBeDefined();
     expect(p.figures["plume-snow-cln"]).toBeDefined();

@@ -120,7 +120,6 @@ export class Cloudflare {
 export const PRODUCTION_KV = "5fb1857843374e8ea427c2117b5f3955";
 export const LEGACY_PREVIEW_KV = "f9e542e8a1d0405f8624beade1bba09b";
 export const PREVIEW_WORKER = "mitchells-snow-report-preview";
-export const PREVIEW_GATEWAY = "mitchells-snow-report-preview";
 export const REPOSITORY = "huang-labs/mitchells-snow-report";
 export const namespaceTitle = (pr: number) => `mitchells-snow-report-pr-${pr}`;
 export const previewName = (pr: number) => `pr-${pr}`;
@@ -179,41 +178,4 @@ export async function deletePreview(cf: Cloudflare, pr: number) {
     true,
   );
   return response.status !== 404;
-}
-
-export async function ensureGateway(cf: Cloudflare) {
-  const path = `/ai-gateway/gateways/${PREVIEW_GATEWAY}`;
-  if ((await cf.response(path, {}, true)).status === 404) {
-    try {
-      await cf.json("/ai-gateway/gateways", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: PREVIEW_GATEWAY,
-          cache_invalidate_on_update: true,
-          cache_ttl: 0,
-          collect_logs: true,
-          rate_limiting_interval: 86400,
-          rate_limiting_limit: 1000,
-          rate_limiting_technique: "sliding",
-        }),
-      });
-    } catch (error) {
-      // Different PRs can provision the shared preview-only Gateway concurrently.
-      if ((await cf.response(path, {}, true)).status === 404) throw error;
-    }
-  }
-  const gateway = await cf.json<{
-    rate_limiting_limit: number;
-    rate_limiting_interval: number;
-    rate_limiting_technique: string;
-  }>(path);
-  if (
-    gateway.rate_limiting_limit !== 1000 ||
-    gateway.rate_limiting_interval !== 86400 ||
-    gateway.rate_limiting_technique !== "sliding"
-  )
-    throw new Error(
-      "Preview AI Gateway must enforce 1,000 requests per sliding day before generation",
-    );
 }

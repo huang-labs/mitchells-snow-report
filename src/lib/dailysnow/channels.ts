@@ -1,9 +1,11 @@
 import { CHANNELS, REGIONS, type ChannelId } from "../catalog";
+import { hasModel } from "../ai/model";
 import type { DailySnowState, Snapshot } from "../types";
 import type { KVLike } from "../store";
 import { dailySnowActivity } from "./digest";
 import { channelStateKey, regionalSnapshot } from "./regions";
 import { ChannelPublisher, currentEditions, MemoryChannelStorage, type PublicationOutcome, type PublicationRequest, type PublisherEnv } from "./publisher";
+import { normalizeDailySnowState } from ".";
 import { regionalSignals } from "./storm-update";
 
 export type ChannelsEnv = PublisherEnv;
@@ -15,7 +17,7 @@ export async function readChannelStates(kv: KVLike): Promise<Partial<Record<Chan
       await Promise.all(
         CHANNELS.map(async (c) => {
           const raw = await kv.get(channelStateKey(c.id), "text");
-          return raw ? [c.id, JSON.parse(raw) as DailySnowState] : null;
+          return raw ? [c.id, normalizeDailySnowState(JSON.parse(raw) as DailySnowState)] : null;
         }),
       )
     ).filter((x): x is [ChannelId, DailySnowState] => x !== null),
@@ -50,7 +52,7 @@ export async function runChannels(
   now: Date,
   opts: { force?: boolean; channel?: ChannelId; fetchImpl?: typeof fetch } = {},
 ): Promise<PublicationOutcome[]> {
-  if (!env.AI || env.AI_ENABLED === "false") return [];
+  if (!hasModel(env) || env.AI_ENABLED === "false") return [];
   const outcomes: PublicationOutcome[] = [];
   const deps = {
     snapshot: async () => snapshot,

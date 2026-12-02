@@ -2,7 +2,6 @@ import { channelById, REGIONS, type ChannelId, type RegionId } from "../catalog"
 import { localDate, zonedParts } from "../time";
 import { denverDate } from "./facts";
 import { DAILY_SNOW_TIMEOUT_MS } from "./llm";
-import { denverParts } from "../time";
 import type { DailySnowState } from "../types";
 
 /**
@@ -13,9 +12,12 @@ import type { DailySnowState } from "../types";
  *  - From 7:00 AM region local time (7:15 AM Pacific for Western), once per day.
  *    Western then waits while a region's edition may still land (see
  *    westernWaitingOn), until 7:45 AM Pacific at the latest.
- *  - A failed attempt retries after 10 minutes, at most 3 attempts a day.
+ *  - A failed attempt retries after 10 minutes.
  *  - An attempt still running (or cut off) blocks new ones for IN_FLIGHT_MS.
  *  - From 11 AM local (noon Pacific for Western), no new attempts: the last edition stays up with a publication-delay notice when an edition is expected.
+ *
+ * Model spend is bounded by the OpenRouter key's limit, not app-side request
+ * counters or per-channel quotas.
  */
 export const POST_HOUR = 7;
 export const LAST_ATTEMPT_HOUR = 11;
@@ -24,16 +26,8 @@ export const WESTERN_LAST_ATTEMPT_HOUR = 12;
 /** Western stops waiting for regional editions at 7:45 AM Pacific and runs with what it has. */
 export const WESTERN_WAIT_UNTIL_MINUTES = 7 * 60 + 45;
 export const RETRY_AFTER_MS = 10 * 60_000;
-export const MAX_ATTEMPTS = 3;
-/** Model requests reserved per day (two per attempt, manual runs included). */
-export const DAILY_CALL_CAP = 6;
 /** Longer than the worst case of one attempt (two model timeouts plus figure copies). */
 export const IN_FLIGHT_MS = 2 * DAILY_SNOW_TIMEOUT_MS + 2 * 60_000;
-
-export function attemptsToday(state: DailySnowState | undefined, now: Date, channel?:ChannelId): { count: number; calls: number } {
-  const a = state?.attempts;
-  return a && a.date === denverDate(now,channelById(channel??"utah")!.timeZone) ? { count: a.count, calls: a.calls } : { count: 0, calls: 0 };
-}
 
 export function inFlight(state: DailySnowState | undefined, now: Date): boolean {
   if (!state?.lastAttemptAt) return false;
@@ -52,9 +46,7 @@ export function shouldRunDailySnow(state: DailySnowState | undefined, now: Date,
   if (minutes < postMinutes || minutes >= lastAttemptHour * 60) return null;
   if (state?.current?.date === denverDate(now,zone)) return null;
   if (inFlight(state, now)) return null;
-  const used = attemptsToday(state, now,channel);
-  if (used.count >= MAX_ATTEMPTS || used.calls + 2 > DAILY_CALL_CAP) return null;
-  if (used.count > 0 && state?.lastError) {
+  if (state?.lastError) {
     if (state.lastAttemptAt && now.getTime() - Date.parse(state.lastAttemptAt) < RETRY_AFTER_MS) return null;
     return "retry";
   }
@@ -63,9 +55,9 @@ export function shouldRunDailySnow(state: DailySnowState | undefined, now: Date,
 
 /**
  * Regions whose edition may still land today: an attempt is running, or the
- * region expects to post (`worthPosting`), has not, and still has an attempt and
- * time before its cutoff. Western publishes once, so a region that lands after it
- * stays "missing" for the day; waiting for these covers a regional retry.
+ * region expects to post (`worthPosting`), has not, and still has time before
+ * its cutoff. Western publishes once, so a region that lands after it stays
+ * "missing" for the day; waiting for these covers a regional retry.
  */
 export function regionsStillPublishing(
   states: Partial<Record<RegionId, DailySnowState | undefined>>,
@@ -78,9 +70,7 @@ export function regionsStillPublishing(
     if (inFlight(state, now)) return true;
     if (!worthPosting(r.id)) return false;
     const p = zonedParts(now, r.timeZone);
-    if (p.hour >= LAST_ATTEMPT_HOUR) return false;
-    const used = attemptsToday(state, now, r.id);
-    return used.count < MAX_ATTEMPTS && used.calls + 2 <= DAILY_CALL_CAP;
+    return p.hour < LAST_ATTEMPT_HOUR;
   }).map((r) => r.id);
 }
 

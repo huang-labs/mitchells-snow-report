@@ -169,12 +169,12 @@ describe("collectAndPublish (Worker side)", () => {
     const summary = await collectAndPublish(e, { now: T0 });
     expect(c.names).toEqual([COLLECTOR_NAME]);
     expect(summary.results.map((r) => r.id)).toEqual(["alta"]);
-    expect(summary.publications).toEqual([]); // no AI binding
+    expect(summary.publications).toEqual([]); // no model client
   });
 
   it("does not publish for a cron that joined another cron's run", async () => {
     const e = env();
-    e.AI = { run: vi.fn() };
+    e.MODEL_CLIENT = { run: vi.fn() };
     const c = memoryCollector(e, { sources: [fakeSource("alta", value("a"))] });
     const channels = memoryChannels(e);
     e.CHANNEL = channels.namespace;

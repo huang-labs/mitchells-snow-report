@@ -1,10 +1,11 @@
-import { channelById, type ChannelId, type RegionId } from "../catalog";
+import { type ChannelId, type RegionId } from "../catalog";
+import { hasModel } from "../ai/model";
 import { localDate } from "../time";
 import type { DailySnowPost, DailySnowState, Snapshot } from "../types";
-import { emptyDailySnowState, planDailySnow, type DailySnowEnv } from ".";
+import { emptyDailySnowState, normalizeDailySnowState, planDailySnow, type DailySnowEnv } from ".";
 import { dailySnowActivity } from "./digest";
 import { channelKV, channelStateKey, regionalSnapshot } from "./regions";
-import { attemptsToday, DAILY_CALL_CAP, inFlight, MAX_ATTEMPTS, shouldRunDailySnow, westernWaitingOn } from "./schedule";
+import { inFlight, shouldRunDailySnow, westernWaitingOn } from "./schedule";
 import { writeWestern } from "./western";
 import { settlingHold, stormUpdateDue, STORM_UPDATE_TRIGGER, type RegionalSignals } from "./storm-update";
 
@@ -113,11 +114,11 @@ export class ChannelPublisher {
   private load(): Promise<void> {
     return (this.loading ??= (async () => {
       const stored = await this.storage.get<DailySnowState>(STATE);
-      if (stored) this.current = stored;
+      if (stored) this.current = normalizeDailySnowState(stored);
       else {
         // First start (production cutover): the KV state the previous writer left.
         const raw = await this.env.SNOW_KV.get(channelStateKey(this.channel), "text");
-        if (raw) this.current = JSON.parse(raw) as DailySnowState;
+        if (raw) this.current = normalizeDailySnowState(JSON.parse(raw) as DailySnowState);
       }
       this.pending = (await this.storage.get<PendingAttempt>(PENDING)) ?? null;
     })().catch((err) => {
@@ -171,14 +172,14 @@ export class ChannelPublisher {
   async seed(state: DailySnowState): Promise<boolean> {
     await this.load();
     if (await this.storage.get(STATE)) return false;
-    await this.save(state, null);
+    await this.save(normalizeDailySnowState(state), null);
     return true;
   }
 
   /** Decide and, when due, reserve an attempt. Returns null when a scheduled run is simply not due. */
   async request(req: PublicationRequest): Promise<PublicationOutcome | null> {
     const channel = this.channel;
-    if (!this.env.AI || this.env.AI_ENABLED === "false") return null;
+    if (!hasModel(this.env) || this.env.AI_ENABLED === "false") return null;
     if (!req.force && this.env.DAILY_SNOW_AUTOMATIC === "false") return null;
     await this.load();
     if (this.kvStale) await this.writeKv();
@@ -201,11 +202,9 @@ export class ChannelPublisher {
     }
     const trigger = skip;
     const base = this.current;
-    const used = attemptsToday(base, now, channel);
     const reserved: DailySnowState = {
       ...base,
       lastAttemptAt: now.toISOString(),
-      attempts: { date: localDate(now, channelById(channel)!.timeZone), count: used.count + 1, calls: used.calls + 2 },
     };
     await this.save(reserved, { attemptAt: reserved.lastAttemptAt!, force: !!req.force, ...(req.force ? {} : { trigger }), base });
     return { channel, scheduled: reserved.lastAttemptAt! };
@@ -224,11 +223,7 @@ export class ChannelPublisher {
     const channel = this.channel;
     const base = this.current;
     if (this.pending || inFlight(base, now)) return req.force ? { channel, skipped: "in-flight" } : null;
-    if (req.force) {
-      const used = attemptsToday(base, now, channel);
-      if (used.count >= MAX_ATTEMPTS || used.calls + 2 > DAILY_CALL_CAP) return { channel, skipped: "channel daily cap" };
-      return "manual";
-    }
+    if (req.force) return "manual";
     const trigger = shouldRunDailySnow(base, now, channel);
     if (!trigger) return stormUpdateDue(base, req.signals, now, channel) ? STORM_UPDATE_TRIGGER : null;
     if (channel !== "western-us" && !req.worthPosting) return { channel, skipped: "off-season or inputs unavailable" };

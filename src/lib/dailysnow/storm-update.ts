@@ -5,7 +5,7 @@ import { SOURCE_BY_ID } from "../sources";
 import { HOUR } from "../sources/types";
 import { formatLocal, localDate, zonedParts } from "../time";
 import type { DailySnowPost, DailySnowState, PrimaryResortId, ResortReport, Snapshot, SnowfallSet } from "../types";
-import { attemptsToday, DAILY_CALL_CAP, inFlight, LAST_ATTEMPT_HOUR, MAX_ATTEMPTS, POST_HOUR, RETRY_AFTER_MS } from "./schedule";
+import { inFlight, LAST_ATTEMPT_HOUR, POST_HOUR, RETRY_AFTER_MS } from "./schedule";
 
 /**
  * Storm-cycle timing for regional editions, computed from the collected
@@ -20,8 +20,7 @@ import { attemptsToday, DAILY_CALL_CAP, inFlight, LAST_ATTEMPT_HOUR, MAX_ATTEMPT
  *    settle before the deadline, never holds an edition.
  *  - Storm update: once per local day, before the regional cutoff, today's
  *    edition is rewritten when some resort's reported new snow has risen by at
- *    least STORM_UPDATE_MIN_IN since the edition froze its observations. It uses
- *    the channel's existing attempt and request caps.
+ *    least STORM_UPDATE_MIN_IN since the edition froze its observations.
  */
 export const STORM_UPDATE_MIN_IN = 3;
 export const STORM_UPDATE_TRIGGER = "storm-update";
@@ -108,8 +107,6 @@ export function stormUpdateDue(
   const minutes = p.hour * 60 + p.minute;
   if (minutes < POST_HOUR * 60 || minutes >= LAST_ATTEMPT_HOUR * 60) return null;
   if (inFlight(state, now)) return null;
-  const used = attemptsToday(state, now, channel);
-  if (used.count >= MAX_ATTEMPTS || used.calls + 2 > DAILY_CALL_CAP) return null;
   // A failed update attempt retries on the same schedule as a failed morning attempt.
   if (state.lastError && state.lastAttemptAt && now.getTime() - Date.parse(state.lastAttemptAt) < RETRY_AFTER_MS) return null;
   if (signals.settling.length) return null;

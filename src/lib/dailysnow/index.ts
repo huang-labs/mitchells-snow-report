@@ -1,5 +1,5 @@
 import { createFetchContext, type CollectorSecrets } from "../http";
-import type { AiLike } from "../ai/model";
+import { hasModel, resolveModel, type ModelEnv } from "../ai/model";
 import { channelById, type ChannelId } from "../catalog";
 import { denverDate, localTime } from "./facts";
 import { DAILY_SNOW_ARCHIVE_POSTS, dailySnowArchiveTtlS } from "../report";
@@ -11,13 +11,12 @@ import { askDailySnow } from "./llm";
 import { FIGURE_LIMIT, significantStorm } from "./figure-plan";
 import { isSnowPlume } from "./plume";
 import { stormForPost } from "./storms";
-import { attemptsToday, DAILY_CALL_CAP, shouldRunDailySnow } from "./schedule";
+import { shouldRunDailySnow } from "./schedule";
 import { newSnowSince, regionalSignals, STORM_UPDATE_TRIGGER } from "./storm-update";
 
-export interface DailySnowEnv extends CollectorSecrets {
+export interface DailySnowEnv extends CollectorSecrets, ModelEnv {
+  /** "false" disables inference, for local collection without paid model calls. */
   AI_ENABLED?: string;
-  AI?: AiLike;
-  AI_GATEWAY_ID?: string;
   DAILY_SNOW_CHANNEL?: ChannelId;
   beforePublish?: () => Promise<void>;
   SNOW_KV: KVLike;
@@ -53,9 +52,16 @@ export function emptyDailySnowState(): DailySnowState {
     lastFinishedAt: null,
     lastError: null,
     consecutiveFailures: 0,
-    attempts: { date: "", count: 0, calls: 0 },
     history: [],
   };
+}
+
+/** Drop the retired per-channel request counters when old state is read. */
+export function normalizeDailySnowState(state: DailySnowState): DailySnowState {
+  if (!("attempts" in state)) return state;
+  const copy = { ...state } as DailySnowState & { attempts?: unknown };
+  delete copy.attempts;
+  return copy;
 }
 
 export interface DailySnowPlan {
@@ -134,7 +140,8 @@ export async function storeFigures(
 /**
  * Decide whether to write today's post after a collection run. Same two-phase
  * shape as planRecommendation: the attempt is stored with the fresh sources,
- * then `run` asks the model. Returns undefined without the AI binding.
+ * then `run` asks the model. Returns undefined without an OpenRouter key or
+ * injected model client.
  */
 export function planDailySnow(
   prev: DailySnowState | undefined,
@@ -143,14 +150,11 @@ export function planDailySnow(
   now: Date,
   opts: { force?: boolean; trigger?: typeof STORM_UPDATE_TRIGGER; fetchImpl?: typeof fetch } = {},
 ): DailySnowPlan | undefined {
-  const ai = env.AI;
-  if (!ai) return undefined;
-  const base = prev ?? emptyDailySnowState();
-  const used = attemptsToday(base, now, env.DAILY_SNOW_CHANNEL);
+  if (env.AI_ENABLED === "false" || !hasModel(env)) return undefined;
+  const ai = resolveModel(env, opts.fetchImpl)!;
+  const base = normalizeDailySnowState(prev ?? emptyDailySnowState());
   const trigger = opts.force
-    ? used.count >= 3 || used.calls + 2 > DAILY_CALL_CAP
-      ? null
-      : "manual"
+    ? "manual"
     : (opts.trigger ?? shouldRunDailySnow(base, now, env.DAILY_SNOW_CHANNEL));
   if (!trigger) return { state: base };
 
@@ -166,7 +170,6 @@ export function planDailySnow(
   const startedAt = Date.now();
   const attempt: Partial<DailySnowState> = {
     lastAttemptAt: now.toISOString(),
-    attempts: { date, count: used.count + 1, calls: used.calls + 2 },
   };
   const reserved: DailySnowState = { ...base, ...attempt };
   const finishedAt = () => new Date(now.getTime() + (Date.now() - startedAt)).toISOString();
@@ -192,7 +195,7 @@ export function planDailySnow(
             paragraphs: morning.sections.flatMap((s) => s.paragraphs.map((p) => p.text)),
           },
         };
-      const { value: r, model, fallbackReason } = await askDailySnow(ai, digest, env.AI_GATEWAY_ID);
+      const { value: r, model, retryReason } = await askDailySnow(ai, digest);
       const wanted = new Set(
         r.sections.flatMap((s) => s.paragraphs.map((p) => p.figure)).filter((f): f is string => !!f),
       );
@@ -262,7 +265,7 @@ export function planDailySnow(
         ...(morning ? { firstPostedAt: morning.firstPostedAt ?? morning.generatedAt } : {}),
         model,
         trigger,
-        ...(fallbackReason ? { fallbackReason } : {}),
+        ...(retryReason ? { fallbackReason: retryReason } : {}),
         ...(older ? { older: { date: older.date, title: older.title } } : {}),
       };
       await env.beforePublish?.();

@@ -1,6 +1,7 @@
 import type { CollectOptions, CollectSummary } from "../lib/collect";
 import type { CollectorRequest } from "../lib/collector";
 import { CHANNELS, REGIONS, type ChannelId } from "../lib/catalog";
+import { hasModel } from "../lib/ai/model";
 import { publicationRequest } from "../lib/dailysnow/channels";
 import type { PublicationOutcome } from "../lib/dailysnow/publisher";
 import type { Snapshot } from "../lib/types";
@@ -37,7 +38,7 @@ export async function requestPublications(
   now: Date,
   opts: { force?: boolean; channel?: ChannelId } = {},
 ): Promise<PublicationOutcome[]> {
-  if (!env.AI || env.AI_ENABLED === "false") return [];
+  if (!hasModel(env) || env.AI_ENABLED === "false") return [];
   if (!opts.force && env.DAILY_SNOW_AUTOMATIC === "false") return [];
   if (!env.CHANNEL) throw new Error("CHANNEL Durable Object binding is not configured");
   const channels = CHANNELS.map((c) => c.id).filter((c) => !opts.channel || c === opts.channel);
