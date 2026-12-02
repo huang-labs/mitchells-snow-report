@@ -556,3 +556,26 @@ it("does not retry namespace creation after a dropped response", async () => {
   await expect(cf.response("/storage/kv/namespaces", { method: "POST" })).rejects.toThrow("fetch failed");
   expect(fetchImpl).toHaveBeenCalledOnce();
 });
+
+it("retries a KV read when the socket drops after the response headers arrive", async () => {
+  vi.useFakeTimers();
+  try {
+    const brokenBody = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.error(new TypeError("terminated", { cause: { code: "UND_ERR_SOCKET" } }));
+      },
+    });
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(brokenBody))
+      .mockResolvedValueOnce(new Response("complete"));
+    const storage = new PreviewStorage(new Cloudflare("account", "credential", fetchImpl), namespace, 12);
+    const outcome = storage.get("plume-panel:first");
+    await Promise.all([
+      expect(outcome).resolves.toEqual(new TextEncoder().encode("complete").buffer),
+      vi.runAllTimersAsync(),
+    ]);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});

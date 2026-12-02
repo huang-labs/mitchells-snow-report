@@ -50,7 +50,7 @@ export class Cloudflare {
       (method === "GET" || method === "PUT");
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.fetchImpl(
+        const response = await this.fetchImpl(
           `https://api.cloudflare.com/client/v4/accounts/${this.account}${path}`,
           {
             ...init,
@@ -61,6 +61,13 @@ export class Cloudflare {
             signal: AbortSignal.timeout(120_000),
           },
         );
+        // Fetch resolves at headers. Read successful KV bodies before ending the attempt.
+        if (!repeatable || !response.ok || response.body === null) return response;
+        return new Response(await response.arrayBuffer(), {
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers,
+        });
       } catch (error) {
         const cause = error instanceof TypeError ? error.cause : undefined;
         const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
