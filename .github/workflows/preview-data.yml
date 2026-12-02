@@ -1,60 +1,22 @@
-name: Refresh PR preview data
-
-on:
-  workflow_dispatch:
-    inputs:
-      pr:
-        description: Same-repository open PR number
-        required: true
-        type: string
-      channel:
-        description: Refresh sources only, one Daily Snow channel, or all regions followed by West
-        required: true
-        default: none
-        type: choice
-        options: [none, western-us, utah, tahoe, mammoth, tetons, montana, colorado, new-mexico, washington, oregon, all]
-
+name: Verify Gemini PR-Agent policy
+on: workflow_dispatch
 permissions:
   contents: read
-  pull-requests: write
-
-concurrency:
-  group: preview-data-${{ inputs.pr }}
-  cancel-in-progress: false
-
+  pull-requests: read
 jobs:
-  refresh:
-    if: vars.MITCHELLS_DEPLOYMENT_ENABLED == 'true'
+  validate:
     runs-on: blacksmith-2vcpu-ubuntu-2404
-    timeout-minutes: 120
-    environment: preview
+    timeout-minutes: 25
     steps:
-      - name: Resolve and validate the PR head
-        id: pr
+      - name: Run PR-Agent without publishing
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ inputs.pr }}
+          GITHUB__USER_TOKEN: ${{ github.token }}
+          OPENROUTER__KEY: ${{ secrets.PR_AGENT_OPENROUTER_API_KEY }}
+          PR_AGENT_CONFIG_BRANCH: ${{ github.ref_name }}
         run: |
-          [[ "$PR" =~ ^[1-9][0-9]*$ ]] || exit 1
-          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" > "$RUNNER_TEMP/preview-pr.json"
-          jq -e --arg repo "$GITHUB_REPOSITORY" '.state == "open" and .head.repo.full_name == $repo' "$RUNNER_TEMP/preview-pr.json"
-          echo "sha=$(jq -r '.head.sha' "$RUNNER_TEMP/preview-pr.json")" >> "$GITHUB_OUTPUT"
-      - uses: useblacksmith/checkout@v1
-        with:
-          ref: ${{ steps.pr.outputs.sha }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run build
-        env:
-          SITE_URL: https://pr-${{ inputs.pr }}-mitchells-snow-report-preview.huang-inc.workers.dev
-      - name: Refresh preview and optionally regenerate Daily Snow
-        env:
-          PR: ${{ inputs.pr }}
-          CHANNEL: ${{ inputs.channel }}
-          GH_TOKEN: ${{ github.token }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx tsx scripts/preview-run.ts data --pr "$PR" --channel "$CHANNEL"
+          docker run --rm --entrypoint python \
+            -e GITHUB__USER_TOKEN -e OPENROUTER__KEY -e PR_AGENT_CONFIG_BRANCH \
+            -v "$RUNNER_TEMP:/results" pragent/pr-agent:github_action \
+            -m pr_agent.cli --pr_url "https://github.com/$GITHUB_REPOSITORY/pull/54" \
+            --json-output /results/review.json review --config.publish_output=false
+          jq -e 'type == "object" and length > 0' "$RUNNER_TEMP/review.json" >/dev/null
