@@ -170,7 +170,7 @@ describe("admin publication through channel objects", () => {
     const { env, call, channels } = setup("test-token");
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    env.AI = { async run() { await gate; return { response: JSON.stringify(reply) }; } };
+    env.MODEL_CLIENT = { async run() { await gate; return { response: JSON.stringify(reply) }; } };
     vi.spyOn(globalThis, "fetch").mockImplementation(createFixtureFetch().fetchImpl);
     const res = await call("/api/admin/collect?source=alta&dailysnow=force&channel=utah", { method: "POST", headers: auth });
     const summary = (await res.json()) as CollectSummary;

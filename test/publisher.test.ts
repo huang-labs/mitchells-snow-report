@@ -31,7 +31,7 @@ function setup(opts: { env?: Partial<PublisherEnv>; deps?: Partial<PublisherDeps
   const calls = { n: 0 };
   const env: PublisherEnv = {
     SNOW_KV: kv,
-    AI: { async run() { calls.n++; return { response: JSON.stringify(reply) }; } },
+    MODEL_CLIENT: { async run() { calls.n++; return { response: JSON.stringify(reply) }; } },
     ...opts.env,
   };
   const storage = opts.storage ?? new MemoryChannelStorage();
@@ -52,7 +52,6 @@ describe("ChannelPublisher (one channel's single writer)", () => {
     expect(calls.n).toBeGreaterThan(0);
     const state = await publisher.state();
     expect(state.current?.date).toBe("2026-11-05");
-    expect(state.attempts).toEqual({ date: "2026-11-05", count: 1, calls: 2 });
     expect(await kvState()).toEqual(state);
     expect(storage.rows.has("pending")).toBe(false);
     expect(await channelKV(kv, "utah").get(dailySnowKey("2026-11-05"), "text")).not.toBeNull();
@@ -79,10 +78,10 @@ describe("ChannelPublisher (one channel's single writer)", () => {
     // One shared load: a second load finishing late would overwrite the reservation in memory.
     expect(vi.mocked(kv.get).mock.calls.filter(([k]) => k === channelStateKey("utah"))).toHaveLength(1);
     expect(results).toContainEqual({ channel: "utah", skipped: "in-flight" });
-    expect((await publisher.state()).attempts.count).toBe(1);
+    expect((await publisher.state()).lastAttemptAt).toBe(iso);
   });
 
-  it("refuses a forced run while an attempt is reserved, and enforces the daily cap", async () => {
+  it("refuses a forced run while an attempt is reserved, without an app-side daily cap", async () => {
     const { publisher } = setup();
     await publisher.request({ now: iso, force: true });
     expect(await publisher.request({ now: iso, force: true })).toEqual({ channel: "utah", skipped: "in-flight" });
@@ -91,7 +90,7 @@ describe("ChannelPublisher (one channel's single writer)", () => {
       expect((await publisher.request({ now: new Date(+now + i * 60000).toISOString(), force: true }))?.scheduled).toBeTruthy();
       await publisher.runPending();
     }
-    expect(await publisher.request({ now: new Date(+now + 9 * 60000).toISOString(), force: true })).toEqual({ channel: "utah", skipped: "channel daily cap" });
+    expect((await publisher.request({ now: new Date(+now + 9 * 60000).toISOString(), force: true }))?.scheduled).toBeTruthy();
   });
 
   it("does not call the model again when a retried alarm finds its attempt already started", async () => {
@@ -104,7 +103,7 @@ describe("ChannelPublisher (one channel's single writer)", () => {
     expect(await restarted.publisher.runPending()).toEqual({ channel: "utah", error: INTERRUPTED });
     expect(restarted.calls.n).toBe(0);
     const state = await restarted.publisher.state();
-    expect(state).toMatchObject({ lastError: INTERRUPTED, consecutiveFailures: 1, attempts: { count: 1 } });
+    expect(state).toMatchObject({ lastError: INTERRUPTED, consecutiveFailures: 1 });
     expect(await restarted.publisher.hasPending()).toBe(false);
   });
 
@@ -114,7 +113,7 @@ describe("ChannelPublisher (one channel's single writer)", () => {
     await publisher.request({ now: iso, worthPosting: true });
     expect(await publisher.runPending()).toEqual({ channel: "utah", skipped: "off-season" });
     expect(calls.n).toBe(0);
-    expect((await publisher.state()).attempts.count).toBe(0);
+    expect((await publisher.state()).lastAttemptAt).toBeNull();
   });
 
   it("records a failed generation and keeps serving requests", async () => {
@@ -147,6 +146,22 @@ describe("ChannelPublisher (one channel's single writer)", () => {
     expect((await storage.get<DailySnowState>("state"))?.lastError).toBe("seeded");
   });
 
+  it("drops retired per-channel request counters when loading old state", async () => {
+    const kv = new MemoryKV();
+    await kv.put(
+      channelStateKey("utah"),
+      JSON.stringify({
+        ...emptyDailySnowState(),
+        lastError: "legacy",
+        attempts: { date: "2026-11-05", count: 3, calls: 6 },
+      }),
+    );
+    const { publisher } = setup({ kv });
+    const state = await publisher.state();
+    expect(state.lastError).toBe("legacy");
+    expect(state).not.toHaveProperty("attempts");
+  });
+
   it("keeps its own state when the KV read copy fails, and repairs the copy on the next request", async () => {
     const { publisher, kv, kvState } = setup();
     const put = vi.spyOn(kv, "put").mockRejectedValueOnce(new Error("KV unavailable"));
@@ -161,7 +176,7 @@ describe("ChannelPublisher (one channel's single writer)", () => {
 
 describe("Western overview", () => {
   const western = (editions: PublisherDeps["editions"]) =>
-    new ChannelPublisher("western-us", new MemoryChannelStorage(), { SNOW_KV: new MemoryKV(), AI: { run: vi.fn() } }, { snapshot: async () => base, editions });
+    new ChannelPublisher("western-us", new MemoryChannelStorage(), { SNOW_KV: new MemoryKV(), MODEL_CLIENT: { run: vi.fn() } }, { snapshot: async () => base, editions });
   // 9 AM PST: inside Western's 7:15 AM–noon window.
   const westernNow = "2026-11-05T17:00:00.000Z";
 
@@ -171,7 +186,7 @@ describe("Western overview", () => {
     expect(await w.request({ now: "2026-11-05T15:00:00.000Z" })).toBeNull(); // 7 AM PST: not due, no reads
     expect(editions).not.toHaveBeenCalled();
     expect(await w.request({ now: westernNow })).toEqual({ channel: "western-us", skipped: "No current regional editions" });
-    expect((await w.state()).attempts.count).toBe(0);
+    expect((await w.state()).lastAttemptAt).toBeNull();
   });
 
   it("reserves once a regional edition exists", async () => {
@@ -190,14 +205,12 @@ describe("Western waits for regional editions", () => {
   const t = new Date(at);
   const state = (patch: Partial<DailySnowState>): DailySnowState => ({ ...emptyDailySnowState(), ...patch });
   const posted = state({ current: { date: "2026-11-05" } as DailySnowPost });
-  const running = state({ lastAttemptAt: "2026-11-05T15:18:00.000Z", attempts: { date: "2026-11-05", count: 2, calls: 4 } });
+  const running = state({ lastAttemptAt: "2026-11-05T15:18:00.000Z" });
   const retrying = state({
     lastAttemptAt: "2026-11-05T15:00:00.000Z",
     lastFinishedAt: "2026-11-05T15:02:00.000Z",
-    lastError: "both models failed",
-    attempts: { date: "2026-11-05", count: 1, calls: 2 },
+    lastError: "both attempts failed",
   });
-  const exhausted = state({ ...retrying, attempts: { date: "2026-11-05", count: 3, calls: 6 } });
   const all = (s: DailySnowState) => Object.fromEntries((["utah", "tahoe", "mammoth", "tetons", "montana", "colorado", "new-mexico", "washington", "oregon"] as RegionId[]).map((id) => [id, s]));
   const worth = () => true;
 
@@ -206,7 +219,7 @@ describe("Western waits for regional editions", () => {
     expect(regionsStillPublishing({ ...all(posted), oregon: retrying }, worth, t)).toEqual(["oregon"]);
     // Not yet attempted but expected: its first attempt is coming.
     expect(regionsStillPublishing({ ...all(posted), oregon: undefined }, worth, t)).toEqual(["oregon"]);
-    expect(regionsStillPublishing({ ...all(posted), oregon: exhausted }, worth, t)).toEqual([]);
+    expect(regionsStillPublishing(all(posted), worth, t)).toEqual([]);
     // Off-season or no inputs: the region will not post today.
     expect(regionsStillPublishing({ ...all(posted), oregon: retrying }, (r) => r !== "oregon", t)).toEqual([]);
     // A running attempt counts even when the region would not start a new one.
@@ -220,7 +233,7 @@ describe("Western waits for regional editions", () => {
     expect(westernWaitingOn(states, worth, new Date("2026-11-05T15:44:00Z"))).toEqual(["oregon"]);
     expect(westernWaitingOn(states, worth, new Date("2026-11-05T15:45:00Z"))).toEqual([]);
     // The limit stays 7:45 AM local after the switch to daylight time (UTC-7).
-    const spring = { oregon: state({ ...retrying, attempts: { date: "2027-03-15", count: 1, calls: 2 } }) };
+    const spring = { oregon: state({ ...retrying, lastAttemptAt: "2027-03-15T14:00:00.000Z", lastFinishedAt: "2027-03-15T14:02:00.000Z" }) };
     const others = (r: RegionId) => r === "oregon";
     expect(westernWaitingOn(spring, others, new Date("2027-03-15T14:44:00Z"))).toEqual(["oregon"]);
     expect(westernWaitingOn(spring, others, new Date("2027-03-15T14:45:00Z"))).toEqual([]);
@@ -228,7 +241,7 @@ describe("Western waits for regional editions", () => {
 
   const western = (states: Partial<Record<RegionId, DailySnowState>>) => {
     const editions = vi.fn(async () => ({ utah: { date: "2026-11-05" } as DailySnowPost }));
-    const w = new ChannelPublisher("western-us", new MemoryChannelStorage(), { SNOW_KV: new MemoryKV(), AI: { run: vi.fn() } }, {
+    const w = new ChannelPublisher("western-us", new MemoryChannelStorage(), { SNOW_KV: new MemoryKV(), MODEL_CLIENT: { run: vi.fn() } }, {
       snapshot: async () => base,
       editions,
       regionStates: async () => states,
@@ -240,13 +253,13 @@ describe("Western waits for regional editions", () => {
     const { w, editions } = western({ ...all(posted), oregon: running });
     expect(await w.request({ now: at })).toEqual({ channel: "western-us", skipped: "Waiting for regional editions: oregon" });
     expect(editions).not.toHaveBeenCalled();
-    expect((await w.state()).attempts.count).toBe(0);
+    expect((await w.state()).lastAttemptAt).toBeNull();
     const limit = "2026-11-05T15:45:00.000Z";
     expect(await w.request({ now: limit })).toEqual({ channel: "western-us", scheduled: limit });
   });
 
-  it("runs as soon as every region has settled", async () => {
-    const { w } = western({ ...all(posted), oregon: exhausted });
+  it("runs as soon as every region has posted", async () => {
+    const { w } = western(all(posted));
     expect(await w.request({ now: at })).toEqual({ channel: "western-us", scheduled: at });
   });
 

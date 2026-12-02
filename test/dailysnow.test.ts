@@ -5,9 +5,9 @@ import { buildContinuity, historyEntry } from "@/lib/dailysnow/continuity";
 import { buildDailyDigest, dailySnowActivity, phaseOf, snowLevelVsGrid, snowNext } from "@/lib/dailysnow/digest";
 import { significantStorm, STORM_RECAP_MIN_IN } from "@/lib/dailysnow/figure-plan";
 import { allowedAmounts, askDailySnow, buildModelInput, DAILY_SNOW_TIMEOUT_MS, SYSTEM_PROMPT, validateDailySnow } from "@/lib/dailysnow/llm";
-import { IN_FLIGHT_MS, MAX_ATTEMPTS, RETRY_AFTER_MS, shouldRunDailySnow } from "@/lib/dailysnow/schedule";
+import { IN_FLIGHT_MS, RETRY_AFTER_MS, shouldRunDailySnow } from "@/lib/dailysnow/schedule";
 import { inchAmountsIn, ungroundedInches } from "@/lib/ai/grounding";
-import { FALLBACK_MODEL, PRIMARY_MODEL } from "@/lib/ai/model";
+import { MODEL } from "@/lib/ai/model";
 import { buildReport, publicDailySnow, DAILY_SNOW_ARCHIVE_POSTS } from "@/lib/report";
 import { parseAfd } from "@/lib/sources/nwsafd";
 import { MemoryKV, readSnapshot, writeSnapshot } from "@/lib/store";
@@ -51,7 +51,7 @@ function answer(digestFigures: string[], extra: Record<string, unknown> = {}) {
   };
 }
 
-function fakeAi(respond: (model: string, input: Record<string, unknown>) => unknown) {
+function fakeAi(respond: (model: string, input: Record<string, unknown>, attempt: number) => unknown) {
   const calls: Array<{ model: string; schema: string; user: string }> = [];
   return {
     calls,
@@ -60,7 +60,7 @@ function fakeAi(respond: (model: string, input: Record<string, unknown>) => unkn
         const schema = (input.response_format as { json_schema: { name: string } }).json_schema.name;
         calls.push({ model, schema, user: (input.messages as Array<{ content: string }>)[1].content });
         if (schema !== "daily_snow") throw new Error("resort pick not under test");
-        return { response: JSON.stringify(respond(model, input)) };
+        return { response: JSON.stringify(respond(model, input, calls.length)) };
       },
     },
   };
@@ -282,20 +282,31 @@ describe("schedule", () => {
     expect(IN_FLIGHT_MS).toBeLessThanOrEqual(15 * 60_000);
   });
   it("does not start a second attempt while one is running", () => {
-    const running: DailySnowState = { ...emptyDailySnowState(), lastAttemptAt: SEVEN_AM.toISOString(), attempts: { date: "2026-11-01", count: 1, calls: 2 } };
+    const running: DailySnowState = { ...emptyDailySnowState(), lastAttemptAt: SEVEN_AM.toISOString() };
     expect(shouldRunDailySnow(running, at("2026-11-01T14:05:00Z"))).toBeNull();
     // Two 5-minute model timeouts: later crons still see the attempt as running.
     expect(shouldRunDailySnow(running, at("2026-11-01T14:10:00Z"))).toBeNull();
     // Cut off without finishing: tried again once the in-flight window has passed.
     expect(shouldRunDailySnow(running, new Date(SEVEN_AM.getTime() + IN_FLIGHT_MS))).toBe("morning");
   });
-  it("retries failures after 10 minutes, a few times a day", () => {
-    const failed: DailySnowState = { ...emptyDailySnowState(), lastAttemptAt: SEVEN_AM.toISOString(), lastFinishedAt: "2026-11-01T14:01:00.000Z", lastError: "timeout", consecutiveFailures: 1, attempts: { date: "2026-11-01", count: 1, calls: 2 } };
+  it("retries failures after 10 minutes without an app-side attempt cap", () => {
+    const failed: DailySnowState = { ...emptyDailySnowState(), lastAttemptAt: SEVEN_AM.toISOString(), lastFinishedAt: "2026-11-01T14:01:00.000Z", lastError: "timeout", consecutiveFailures: 1 };
     expect(shouldRunDailySnow(failed, at("2026-11-01T14:05:00Z"))).toBeNull();
     expect(shouldRunDailySnow(failed, new Date(SEVEN_AM.getTime() + RETRY_AFTER_MS))).toBe("retry");
-    expect(shouldRunDailySnow({ ...failed, attempts: { date: "2026-11-01", count: MAX_ATTEMPTS, calls: 6 } }, at("2026-11-01T14:00:00Z"))).toBeNull();
-    // The count resets the next day.
-    expect(shouldRunDailySnow({ ...failed, attempts: { date: "2026-10-31", count: MAX_ATTEMPTS, calls: 6 } }, SEVEN_AM)).toBe("morning");
+    expect(shouldRunDailySnow({ ...failed, consecutiveFailures: 20 }, new Date(SEVEN_AM.getTime() + 20 * RETRY_AFTER_MS))).toBe("retry");
+  });
+  it.each([
+    ["utah", "2026-11-01T05:50:00Z", "2026-11-01T14:00:00Z"],
+    ["western-us", "2026-11-01T06:50:00Z", "2026-11-01T15:15:00Z"],
+  ] as const)("starts a fresh morning for %s after a failure on the previous local date", (channel, attemptAt, morningAt) => {
+    const failed: DailySnowState = {
+      ...emptyDailySnowState(),
+      lastAttemptAt: attemptAt,
+      lastFinishedAt: new Date(Date.parse(attemptAt) + 60_000).toISOString(),
+      lastError: "timeout",
+      consecutiveFailures: 1,
+    };
+    expect(shouldRunDailySnow(failed, at(morningAt), channel)).toBe("morning");
   });
 });
 
@@ -321,13 +332,13 @@ describe("validation", () => {
     }), withData());
     expect(r.sections[0].paragraphs).toEqual([{ text, figure: "nws-snow-level" }]);
   });
-  it("uses the existing fallback when primary output leaks a figure ID", async () => {
-    const { ai, calls } = fakeAi((model) => answer([], model === PRIMARY_MODEL
+  it("retries once when the first output leaks a figure ID", async () => {
+    const { ai, calls } = fakeAi((_model, _input, attempt) => answer([], attempt === 1
       ? { summary: "Snow returns. [nws-snow-lcc]" } : {}));
-    const result = await askDailySnow(ai, withData(), undefined);
-    expect(result.model).toBe(FALLBACK_MODEL);
-    expect(result.fallbackReason).toContain("figure ID in prose: nws-snow-lcc");
-    expect(calls.map((c) => c.model)).toEqual([PRIMARY_MODEL, FALLBACK_MODEL]);
+    const result = await askDailySnow(ai, withData());
+    expect(result.model).toBe(MODEL);
+    expect(result.retryReason).toContain("figure ID in prose: nws-snow-lcc");
+    expect(calls.map((c) => c.model)).toEqual([MODEL, MODEL]);
   });
   it("flags inch amounts that appear nowhere in the data", () => {
     expect(ungroundedInches("We got 12″ and 3-6\" lower down, 0.5″ of water.", [12, 3, 6, 0.5])).toEqual([]);
@@ -409,20 +420,20 @@ describe("validation", () => {
   });
   it("constrains figures to the available ids in the schema", () => {
     const d = withData();
-    const input = buildModelInput(PRIMARY_MODEL, d) as { response_format: { json_schema: { schema: { properties: { sections: { items: { properties: { paragraphs: { items: { properties: { figure: { enum: string[] } } } } } } } } } } } };
+    const input = buildModelInput(MODEL, d) as { response_format: { json_schema: { schema: { properties: { sections: { items: { properties: { paragraphs: { items: { properties: { figure: { enum: string[] } } } } } } } } } } } };
     const figureEnum = input.response_format.json_schema.schema.properties.sections.items.properties.paragraphs.items.properties.figure.enum;
     expect(figureEnum).toEqual([...d.figures.map((f) => f.id), "none"]);
   });
 });
 
 describe("activity gate",()=>{
-  it("skips the off-season and needs the AI binding", () => {
+  it("skips the off-season and needs a model client", () => {
     const now = new Date("2026-11-01T14:00:00Z"); // 7 AM MST, inside the publication window.
     const s = snap();
     for (const p of (s.sources.nws!.payload as NwsPayload).points) { p.sixHourSnow = []; p.hourlySnow = []; }
     for (const id of ["alta", "snowbird", "solitude", "brighton", "park-city", "deer-valley", "snowbasin"] as const) s.sources[id] = undefined;
     const { ai } = fakeAi(() => answer([]));
-    expect(planDailySnow(undefined, s, { SNOW_KV: new MemoryKV(), AI: ai }, now)).toMatchObject({ skipped: "off-season" });
+    expect(planDailySnow(undefined, s, { SNOW_KV: new MemoryKV(), MODEL_CLIENT: ai }, now)).toMatchObject({ skipped: "off-season" });
     expect(planDailySnow(undefined, s, { SNOW_KV: new MemoryKV() }, now)).toBeUndefined();
   });
   it("counts the forecast bar in progress at posting time as activity", () => {

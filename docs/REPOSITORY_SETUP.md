@@ -10,7 +10,7 @@ GitHub Actions and Blacksmith runners are enabled. Eligible PRs receive a requir
 
 Branch protection on `main` matches Cottonwoods: changes go through a PR (no approvals required), with required checks `test`, `preview` and `review` on an up-to-date branch. It applies to admins, and force pushes and deletion are blocked.
 
-Cloudflare account access was verified through the owner's authenticated `cf` CLI. Dedicated production and preview KV, the preview parent Worker, and an AI Gateway are configured. Account ID and a dedicated account/zone-scoped deployment token are encrypted GitHub Actions secrets. The application contains no token values.
+Cloudflare account access was verified through the owner's authenticated `cf` CLI. Dedicated production and preview KV and the preview parent Worker are configured; the app uses OpenRouter directly and no Cloudflare AI Gateway. Account ID and a dedicated account/zone-scoped deployment token are encrypted GitHub Actions secrets, along with the app's `OPENROUTER_API_KEY`. The application contains no token values.
 
 `MITCHELLS_DEPLOYMENT_ENABLED` controls the updated workflow. The inherited `DEPLOYMENT_ENABLED` remains false so older main code cannot target Cottonwoods before this feature merges. Production deployment on merge uses only Mitchell's configuration.
 

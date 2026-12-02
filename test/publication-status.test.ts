@@ -10,7 +10,6 @@ const now = (hour: number, minute = 0) => denverToUtc(2026, 11, 3, hour, minute)
 const status = (at: Date, state?: DailySnowState, expected = true, date = "2026-11-02") => dailySnowPublicationStatus(date, state, at, expected);
 const failed = (): DailySnowState => ({
   ...emptyDailySnowState(),
-  attempts: { date: "2026-11-03", count: 3, calls: 6 },
   lastAttemptAt: now(7, 30).toISOString(), lastFinishedAt: now(7, 31).toISOString(),
   lastError: "Model timeout", consecutiveFailures: 3,
 });
@@ -47,10 +46,9 @@ describe("Daily Snow publication availability", () => {
     expect(status(now(12), failed(), true, "2026-11-03")).toBe("current");
   });
 
-  it("marks exhausted retries or the daily request cap delayed without waiting for 11 AM", () => {
-    expect(status(now(7, 32), failed())).toBe("delayed");
-    const capped = { ...failed(), attempts: { date: "2026-11-03", count: 1, calls: 12 } };
-    expect(status(now(7, 32), capped)).toBe("delayed");
+  it("keeps retrying failures pending until the cutoff without an app-side attempt cap", () => {
+    expect(status(now(7, 32), failed())).toBe("pending");
+    expect(status(now(11), failed())).toBe("delayed");
   });
 
   it("allows the final in-flight attempt to finish after the cutoff", () => {
@@ -59,8 +57,12 @@ describe("Daily Snow publication availability", () => {
     expect(status(new Date(now(10, 59).getTime() + IN_FLIGHT_MS), state)).toBe("delayed");
   });
 
-  it("does not turn yesterday's failed attempts into today's exhausted retries", () => {
-    const state = { ...failed(), attempts: { date: "2026-11-02", count: 3, calls: 12 } };
+  it("does not treat yesterday's failed attempt as today's in-flight generation", () => {
+    const state = {
+      ...failed(),
+      lastAttemptAt: new Date(now(7, 30).getTime() - 24 * 3600_000).toISOString(),
+      lastFinishedAt: new Date(now(7, 31).getTime() - 24 * 3600_000).toISOString(),
+    };
     expect(status(now(7, 32), state)).toBe("pending");
     expect(status(now(0), state)).toBe("scheduled");
   });

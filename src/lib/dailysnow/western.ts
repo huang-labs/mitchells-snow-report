@@ -2,7 +2,7 @@ import { snowfallIssues, usableSnowfall } from "../snowfall-quality";
 import { regionalSnapshot } from "./regions";
 import { dailySnowActivity } from "./digest";
 import { forecastPointFresh } from "../forecastFreshness";
-import { askWithFallback, chatInput } from "../ai/model";
+import { askModel, chatInput, resolveModel } from "../ai/model";
 import { inchAmounts } from "../ai/grounding";
 import { REGIONS, type RegionId } from "../catalog";
 import { clipText } from "../clip";
@@ -23,7 +23,7 @@ import { stripTitleLabel } from "./title";
 const WEST_ZONE = "America/Los_Angeles";
 
 const CPC_DISCUSSION_CHARS = 4000;
-/** Match the regional prose target; past the ceiling the fallback model gets a turn. */
+/** Match the regional prose target; past the ceiling the retry gets a turn. */
 export const WEST_WORDS = { min: 250, max: 450, ceiling: 550 };
 const words = (texts: string[]) => texts.join(" ").split(/\s+/).filter(Boolean).length;
 
@@ -183,11 +183,9 @@ CRITICAL OUTPUT RULE: Do not write any snowfall amount anywhere, including repor
     }),
     schemaName: "western_daily_snow",
     schema,
-    temperature: 0.4,
-    maxTokens: 8000,
-    // The national prompt carries every regional edition. At DeepSeek's default "high"
-    // its answer came back empty on 2026-11-11, most likely because reasoning used up
-    // the shared budget; "medium" leaves room for the JSON.
+    maxTokens: 20_000,
+    // The national prompt carries every regional edition. "Medium" reasoning
+    // leaves more of the shared budget for the JSON answer.
     reasoningEffort: "medium",
   });
 }
@@ -293,9 +291,10 @@ export async function writeWestern(
   const stored = pattern ? await storeFigures([pattern], date, env, now, undefined) : {};
   const figures = { ...comparison, ...stored };
   const available = { snowComparison: WEST_WEEK_FIGURE in figures, patternMap: WEST_PATTERN_FIGURE in figures };
-  const { value, model, fallbackReason } = await askWithFallback({
-    ai: env.AI!,
-    gatewayId: env.AI_GATEWAY_ID,
+  const ai = resolveModel(env);
+  if (!ai) throw new Error("OpenRouter is not configured");
+  const { value, model, retryReason } = await askModel({
+    ai,
     input: (m) => westernModelInput(m, input, available),
     validate: (r) => validateWestern(r, input),
     timeoutMs: DAILY_SNOW_TIMEOUT_MS,
@@ -345,7 +344,7 @@ export async function writeWestern(
     generatedAt: now.toISOString(),
     model,
     trigger: "morning",
-    ...(fallbackReason ? { fallbackReason } : {}),
+    ...(retryReason ? { fallbackReason: retryReason } : {}),
     // Same as regional editions: a same-day rewrite still links the previous day's edition.
     ...(older ? { older: { date: older.date, title: older.title } } : {}),
   };

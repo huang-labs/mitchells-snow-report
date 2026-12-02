@@ -4,7 +4,7 @@ import { ensembleGuidance } from "@/lib/ensemble";
 import { buildDigest } from "@/lib/dailysnow/facts";
 import { buildDailyDigest } from "@/lib/dailysnow/digest";
 import { buildModelInput as dailyInput, SYSTEM_PROMPT as dailyPrompt } from "@/lib/dailysnow/llm";
-import { PRIMARY_MODEL } from "@/lib/ai/model";
+import { MODEL } from "@/lib/ai/model";
 import { ensembleSource, ensembleTimeLabel, parseEnsemble } from "@/lib/sources/ensemble";
 import { plumesSource } from "@/lib/sources/plumes";
 import { MemoryKV, readSnapshot, writeSnapshot } from "@/lib/store";
@@ -119,7 +119,7 @@ describe("numeric source and model boundary", () => {
     expect(e.periods[0].start).toBe("2026-11-02T00:00:00.000Z");
     expect(e.periods.at(-1)?.end).toBe("2026-11-11T12:00:00.000Z");
     expect(e.periods[0].snowIn).toHaveLength(3);
-    for(const input of [dailyInput(PRIMARY_MODEL,daily)]) {
+    for(const input of [dailyInput(MODEL,daily)]) {
       const text = JSON.stringify(input);
       expect(text).toContain("not BCC-specific");
       expect(text).toContain("P10, P50, P90");

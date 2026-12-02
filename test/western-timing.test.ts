@@ -64,7 +64,7 @@ describe("Western snow timing", () => {
     expect(issues("The first flakes arrive Saturday night.")).toEqual([]);
   });
 
-  it("gives the fallback model a turn when prose times snow too early", () => {
+  it("gives the retry a turn when prose times snow too early", () => {
     const forecast = (area: "palisades-tahoe", firstSnow: string | null) => ({
       area, name: "Palisades Tahoe", source: "NWS", issuedAt: now.toISOString(), issuedLocal: "", start: now.toISOString(),
       next24In: 0, next72In: 4.4, next7dIn: 24, days4to7In: 19.7, firstSnowAt: firstSnow, firstSnowLocal: "",

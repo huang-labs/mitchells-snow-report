@@ -1,16 +1,18 @@
-import { askWithFallback, chatInput, type AiLike, type ModelResult } from "../ai/model";
+import { askModel, chatInput, type ModelClient, type ModelResult } from "../ai/model";
 import { inchAmounts, inchAmountsIn, ungroundedInches } from "../ai/grounding";
 import { clipText } from "../clip";
 import type { DailySnowParagraph, DailySnowSectionId } from "../types";
 import type { DailyDigest } from "./digest";
 import { stripTitleLabel } from "./title";
 
-export const DAILY_SNOW_MAX_TOKENS = 8000;
 /**
- * Long-form output with high reasoning takes far longer than the resort pick:
- * on 2026-11-02 the then-primary GLM 5.3 Flash needed 128 s for a valid post
- * (8.3k prompt, 3.9k output tokens). Two timeouts in a row still fit the
- * 15-minute cron wall-time limit.
+ * Reasoning and the JSON answer share this budget. Medium reasoning leaves
+ * more room for the article.
+ */
+export const DAILY_SNOW_MAX_TOKENS = 20_000;
+/**
+ * Long-form model output can take a few minutes. Two timeouts in a row still
+ * fit the 15-minute cron wall-time limit.
  */
 export const DAILY_SNOW_TIMEOUT_MS = 5 * 60_000;
 export const MAX_FIGURES = 6;
@@ -132,8 +134,8 @@ export function buildModelInput(model: string, digest: DailyDigest): Record<stri
     user: buildUserPrompt(digest),
     schemaName: "daily_snow",
     schema: dailySnowSchema(digest.figures.map((f) => f.id)),
-    temperature: 0.4,
     maxTokens: DAILY_SNOW_MAX_TOKENS,
+    reasoningEffort: "medium",
   });
 }
 
@@ -212,11 +214,10 @@ export function validateDailySnow(raw: unknown, digest: DailyDigest): LlmDailySn
   return { title, summary, sections };
 }
 
-/** Ask the primary model, then the fallback once. Throws when both fail. */
-export function askDailySnow(ai: AiLike, digest: DailyDigest, gatewayId: string | undefined): Promise<ModelResult<LlmDailySnow>> {
-  return askWithFallback({
+/** Ask the configured model, then retry it once. Throws when both attempts fail. */
+export function askDailySnow(ai: ModelClient, digest: DailyDigest): Promise<ModelResult<LlmDailySnow>> {
+  return askModel({
     ai,
-    gatewayId,
     input: (model) => buildModelInput(model, digest),
     validate: (raw) => validateDailySnow(raw, digest),
     timeoutMs: DAILY_SNOW_TIMEOUT_MS,

@@ -14,10 +14,8 @@ import {
   Cloudflare,
   REPOSITORY,
   PREVIEW_WORKER,
-  PREVIEW_GATEWAY,
   previewName,
   previewOrigin,
-  ensureGateway,
 } from "./cloudflare";
 import { PreviewKV, PreviewStorage, STATUS_KEY } from "./storage";
 
@@ -84,9 +82,9 @@ export function selectedChannels(value: string): ChannelId[] {
 /**
  * Only carry known build settings; production routes, KV, triggers and secrets
  * never spread into this config. The Preview runs the same Durable Objects as
- * production in its own namespace, with Workers AI routed through the preview
- * gateway and automatic publication off: only an authenticated forced run
- * generates. The admin token is uploaded separately as a secret.
+ * production in its own namespace, with automatic publication off: only an
+ * authenticated forced run generates. The admin token and OpenRouter API key
+ * are uploaded separately as secrets.
  */
 export function previewConfig(
   base: ReturnType<typeof unstable_readConfig>,
@@ -101,9 +99,7 @@ export function previewConfig(
         { name: "CHANNEL", class_name: "ChannelObject" },
       ],
     },
-    ai: { binding: "AI" },
     vars: {
-      AI_GATEWAY_ID: PREVIEW_GATEWAY,
       DAILY_SNOW_AUTOMATIC: "false",
       COLLECTOR_CONTACT: "https://mitchells-snow-report.huang.mx",
     },
@@ -136,7 +132,13 @@ export function previewAdminToken(secret: string, pr: number): string {
 }
 
 /** Upload the built site and Worker as the PR's stable `pr-<number>` Preview. */
-export function deployPreview(pr: number, sha: string, namespace: string, adminToken: string) {
+export function deployPreview(
+  pr: number,
+  sha: string,
+  namespace: string,
+  adminToken: string,
+  openRouterApiKey: string,
+) {
   const temp = mkdtempSync(join(tmpdir(), "snow-preview-"));
   try {
     const config = join(temp, "wrangler.json");
@@ -147,7 +149,11 @@ export function deployPreview(pr: number, sha: string, namespace: string, adminT
       ),
     );
     const secrets = join(temp, "secrets.json");
-    writeFileSync(secrets, JSON.stringify({ ADMIN_TOKEN: adminToken }), { mode: 0o600 });
+    writeFileSync(
+      secrets,
+      JSON.stringify({ ADMIN_TOKEN: adminToken, OPENROUTER_API_KEY: openRouterApiKey }),
+      { mode: 0o600 },
+    );
     execFileSync(
       "npx",
       [
@@ -339,8 +345,9 @@ export async function comment(pr: number, body: string) {
 
 /**
  * Prepare a PR preview: store a first run's production baseline, deploy the
- * Preview with its admin token, then refresh (and optionally generate) through
- * its own Durable Objects. The PR comment is built from those objects' state.
+ * Preview with its admin token and OpenRouter key, then refresh (and optionally
+ * generate) through its own Durable Objects. The PR comment is built from those
+ * objects' state.
  */
 export async function runPreview(
   cf: Cloudflare,
@@ -348,8 +355,8 @@ export async function runPreview(
   pr: number,
   sha: string,
   channels: ChannelId[],
+  openRouterApiKey: string,
 ) {
-  if (channels.length) await ensureGateway(cf);
   const kv = await PreviewKV.open(storage);
   // Pushes and dispatches for one PR are serialized; a newer head supersedes this run.
   assertPullRequest(await github<PullRequest>(`/pulls/${pr}`), sha);
@@ -359,7 +366,7 @@ export async function runPreview(
     console.log(`Stored ${await kv.writeChanged()} baseline values`);
   }
   const token = previewAdminToken(cf.token, pr);
-  deployPreview(pr, sha, storage.namespace.id, token);
+  deployPreview(pr, sha, storage.namespace.id, token, openRouterApiKey);
   const { status, failures, report } = await refreshPreview({
     kv,
     worker: new PreviewWorker(previewOrigin(pr), token),

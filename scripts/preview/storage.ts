@@ -37,7 +37,7 @@ export function baselineKey(key: string): boolean {
   );
 }
 
-/** Copy edition/history content, never production reservations, failures or request counters. */
+/** Copy edition/history content, never production reservations or failures. */
 export function baselineValue(key: string, bytes: ArrayBuffer): ArrayBuffer {
   if (!key.startsWith("daily-state:v2:")) return bytes;
   const source = JSON.parse(new TextDecoder().decode(bytes)) as DailySnowState;

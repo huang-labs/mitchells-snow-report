@@ -12,9 +12,7 @@
   "routes": [{ "pattern": "mitchells-snow-report.huang.mx", "custom_domain": true }],
   "workers_dev": false,
   "preview_urls": true,
-  "ai": { "binding": "AI" },
   "vars": {
-    "AI_GATEWAY_ID": "mitchells-snow-report",
     // Contact appended to the collector's User-Agent (api.weather.gov asks clients to identify themselves).
     "COLLECTOR_CONTACT": "https://mitchells-snow-report.huang.mx"
   },
@@ -55,18 +53,16 @@
   // Each PR gets an isolated Worker Preview with these bindings.
   "previews": {
     "define": { "__filename":"\"/worker.js\"", "__dirname":"\"/\"" },
-    "vars": { "AI_GATEWAY_ID":"mitchells-snow-report", "COLLECTOR_CONTACT":"https://mitchells-snow-report.huang.mx" },
-    "kv_namespaces":[{"binding":"SNOW_KV","id":"f9e542e8a1d0405f8624beade1bba09b"}],
-    "ai":{"binding":"AI"}
+    "vars": { "COLLECTOR_CONTACT":"https://mitchells-snow-report.huang.mx" },
+    "kv_namespaces":[{"binding":"SNOW_KV","id":"f9e542e8a1d0405f8624beade1bba09b"}]
   },
   "env": {
     "preview": {
       "name":"mitchells-snow-report-preview",
       "define": { "__filename":"\"/worker.js\"", "__dirname":"\"/\"" },
       "routes":[], "workers_dev":false, "preview_urls":true,
-      "vars": { "AI_GATEWAY_ID":"mitchells-snow-report", "COLLECTOR_CONTACT":"https://mitchells-snow-report.huang.mx" },
+      "vars": { "COLLECTOR_CONTACT":"https://mitchells-snow-report.huang.mx" },
       "kv_namespaces":[{"binding":"SNOW_KV","id":"f9e542e8a1d0405f8624beade1bba09b"}],
-      "ai":{"binding":"AI"},
       // No cron and no admin token, so nothing here calls CollectorObject.
       "durable_objects":{"bindings":[]},
       "triggers":{"crons":[]}

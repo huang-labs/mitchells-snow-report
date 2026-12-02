@@ -63,7 +63,7 @@ export interface Snapshot {
   /** Time the collector last wrote the snapshot, ISO UTC. */
   writtenAt: string;
   sources: Partial<Record<SourceId, SourceRecord>>;
-  /** AI Daily Snow post and its scheduling state. Absent until the AI binding is configured. */
+  /** AI Daily Snow post and its scheduling state. Absent until OpenRouter is configured. */
   dailySnow?: DailySnowState;
   /** Observation-based storm memory, updated by collection even without AI. */
   stormTracking?: StormTrackingState;
@@ -471,7 +471,7 @@ export interface DailySnowPost {
   model: string;
   /** "morning", "retry", "manual", or "storm-update" (a same-day rewrite after new resort reports). */
   trigger: string;
-  /** Set when the fallback model wrote the post: why the primary model failed. */
+  /** Set when the retry wrote the post: why the first request failed. */
   fallbackReason?: string;
   /** The post before this one, set when it is written. With `newer`, chains every post for the prev/next links. */
   older?: DailySnowLink;
@@ -509,8 +509,6 @@ export interface DailySnowState {
   lastFinishedAt: string | null;
   lastError: string | null;
   consecutiveFailures: number;
-  /** Scheduled attempts and reserved model requests per channel-local day. */
-  attempts: { date: string; count: number; calls: number };
   /** Most recent posts first (at most DAILY_SNOW_ARCHIVE_POSTS). */
   history: DailySnowHistoryEntry[];
 }

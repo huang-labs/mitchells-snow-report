@@ -8,7 +8,6 @@ import {
   namespaceTitle,
   parsePr,
   findNamespace,
-  ensureGateway,
   deletePreview,
 } from "../scripts/preview/cloudflare";
 import {
@@ -135,13 +134,13 @@ describe("preview data built in memory", () => {
 });
 
 /** A deployed Preview: the real Worker handler with in-memory Durable Objects behind the admin token. */
-function previewWorker(opts: { fetchImpl?: typeof fetch; ai?: WorkerEnv["AI"] } = {}) {
+function previewWorker(opts: { fetchImpl?: typeof fetch; modelClient?: WorkerEnv["MODEL_CLIENT"] } = {}) {
   const env: WorkerEnv = {
     SNOW_KV: new MemoryKV(),
     ASSETS: { fetch: vi.fn() },
     ADMIN_TOKEN: previewAdminToken("deploy-token", 12),
     DAILY_SNOW_AUTOMATIC: "false",
-    AI: opts.ai,
+    MODEL_CLIENT: opts.modelClient,
   };
   const collector = memoryCollector(env, { fetchImpl: opts.fetchImpl });
   env.COLLECTOR = collector.namespace;
@@ -183,7 +182,7 @@ describe("preview refresh through the Preview's own Durable Objects", () => {
   it("forces each channel through its object, waits for the alarm, and attributes the edition to the PR commit", async () => {
     const reply = { title: "A Snow Outlook", summary: "Mountain weather varies across the tracked locations.", sections: [{ id: "update", paragraphs: [{ text: "Check the source times for the latest mountain forecast.", figure: "none" }] }] };
     const kv = await PreviewKV.open(kvApi({}).storage, now);
-    const preview = previewWorker({ fetchImpl: createFixtureFetch().fetchImpl, ai: { async run() { return { response: JSON.stringify(reply) }; } } });
+    const preview = previewWorker({ fetchImpl: createFixtureFetch().fetchImpl, modelClient: { async run() { return { response: JSON.stringify(reply) }; } } });
     const { status, failures, report } = await refreshPreview({
       kv,
       worker: preview.worker,
@@ -201,7 +200,7 @@ describe("preview refresh through the Preview's own Durable Objects", () => {
 
   it("reports a channel that could not be scheduled instead of waiting for it", async () => {
     const kv = await PreviewKV.open(kvApi({}).storage, now);
-    const { worker } = previewWorker({ fetchImpl: down }); // no AI binding: nothing is scheduled
+    const { worker } = previewWorker({ fetchImpl: down }); // no model client: nothing is scheduled
     const { failures } = await refreshPreview({ kv, worker, sha: "abc", channels: ["utah"] });
     expect(failures).toEqual(["utah: not scheduled"]);
   });
@@ -218,7 +217,7 @@ describe("preview refresh through the Preview's own Durable Objects", () => {
 
   it("sends a forced publication once, and reports a lost response for that channel without retrying it", async () => {
     const kv = await PreviewKV.open(kvApi({}).storage, now);
-    const preview = previewWorker({ fetchImpl: down, ai: { run: vi.fn() } });
+    const preview = previewWorker({ fetchImpl: down, modelClient: { run: vi.fn() } });
     const forced: string[] = [];
     const worker = new PreviewWorker("https://pr-12.example", previewAdminToken("deploy-token", 12), (async (url: string | URL | Request, init?: RequestInit) => {
       const response = await preview.handle(url, init);
@@ -274,32 +273,6 @@ describe("closed-PR preview deletion", () => {
   });
 });
 
-describe("preview AI quota", () => {
-  it("accepts the separate preview gateway's 1,000-request sliding-day limit", async () => {
-    const cf = new Cloudflare("account", "test-token", (async () => Response.json({
-      success: true,
-      result: { rate_limiting_limit: 1000, rate_limiting_interval: 86400, rate_limiting_technique: "sliding" },
-    })) as typeof fetch);
-    await expect(ensureGateway(cf)).resolves.toBeUndefined();
-  });
-
-  it("provisions a missing preview gateway at 1,000 requests without touching production", async () => {
-    let created: Record<string, unknown> | undefined;
-    const cf = new Cloudflare("account", "test-token", (async (input, init) => {
-      const path = new URL(String(input)).pathname;
-      if (init?.method === "POST") {
-        expect(path).toBe("/client/v4/accounts/account/ai-gateway/gateways");
-        created = JSON.parse(String(init.body));
-        return Response.json({ success: true });
-      }
-      expect(path).toBe("/client/v4/accounts/account/ai-gateway/gateways/mitchells-snow-report-preview");
-      return created ? Response.json({ success: true, result: created }) : new Response(null, { status: 404 });
-    }) as typeof fetch);
-    await ensureGateway(cf);
-    expect(created).toMatchObject({ id: "mitchells-snow-report-preview", rate_limiting_limit: 1000 });
-  });
-});
-
 describe("preview storage ownership and baseline", () => {
   it("refuses production, shared preview and mismatched PR namespaces", () => {
     for (const n of [
@@ -332,14 +305,13 @@ describe("preview storage ownership and baseline", () => {
       ...emptyDailySnowState(),
       current: { title: "Existing edition" },
       history: [{ date: "2026-11-05" }],
-      attempts: { date: "2026-11-05", count: 3, calls: 6 },
       lastAttemptAt: "today",
       lastError: "old failure",
     };
     const copied = decode(baselineValue("daily-state:v2:utah", encode(state)));
     expect(copied.current).toEqual(state.current);
     expect(copied.history).toEqual(state.history);
-    expect(copied.attempts).toEqual(emptyDailySnowState().attempts);
+    expect(copied).not.toHaveProperty("attempts");
     expect(copied.lastError).toBeNull();
     expect(copied.lastAttemptAt).toBeNull();
   });
@@ -389,9 +361,12 @@ it("never carries production bindings, routes, secrets or crons into generated p
   // The admin token is uploaded as a secret file, never written into config.
   expect(JSON.stringify(config)).not.toContain("ADMIN_TOKEN");
   for (const bindings of [config, config.previews]) {
-    // Workers AI only through the separate preview gateway, and only for forced runs.
-    expect(bindings.ai).toEqual({ binding: "AI" });
-    expect(bindings.vars).toMatchObject({ AI_GATEWAY_ID: "mitchells-snow-report-preview", DAILY_SNOW_AUTOMATIC: "false" });
+    // No Workers AI binding or AI Gateway; the OpenRouter key is uploaded as a secret.
+    expect(bindings).not.toHaveProperty("ai");
+    expect(bindings.vars).toEqual({
+      DAILY_SNOW_AUTOMATIC: "false",
+      COLLECTOR_CONTACT: "https://mitchells-snow-report.huang.mx",
+    });
     expect(bindings.vars).not.toHaveProperty("AI_ENABLED");
     // The Preview runs the same single writers, in its own Durable Object namespace.
     expect(bindings.durable_objects.bindings.map((b) => b.class_name)).toEqual(["CollectorObject", "ChannelObject"]);

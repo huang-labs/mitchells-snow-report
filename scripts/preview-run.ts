@@ -49,6 +49,9 @@ if (operation === "cleanup") {
     });
   console.log(`Removed PR ${pr} preview and its KV namespace`);
 } else {
+  const openRouterApiKey = process.env.OPENROUTER_API_KEY;
+  if (!openRouterApiKey)
+    throw new Error("OPENROUTER_API_KEY is required to deploy a Preview");
   const channels = selectedChannels(option("--channel") ?? "none");
   if (operation === "deploy" && channels.length)
     throw new Error("Automatic deployment cannot generate AI editions");
@@ -68,6 +71,7 @@ if (operation === "cleanup") {
       pr,
       sha,
       channels,
+      openRouterApiKey,
     );
   } catch (error) {
     if (
