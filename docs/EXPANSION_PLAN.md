@@ -211,7 +211,7 @@ later that morning.
 
 ### 5. Generation coordination and limits
 
-Use [Amazon Ergo 1.0](https://openrouter.ai/amazon/ergo-1.0) through OpenRouter,
+Use [DeepSeek V4.1 Flash 1017](https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017) through OpenRouter,
 with one same-model retry for a timeout, API error or invalid result. The model
 writes prose; code computes facts, eligibility, phases, totals, figure captions,
 and availability. Use strict schemas and validation. The OpenRouter API key's
@@ -276,7 +276,7 @@ after extracting the shared factual logic. Resort camera collection remains.
 - Test NWS point/station failure isolation, region and forecast-area storm
   separation, local calendars, DST, channel-specific archives and images, and
   concurrent generation guards including manual attempts.
-- Run real Ergo output through all nine channels and exercise the same-model
+- Run real model output through all nine channels and exercise the same-model
   retry on representative cases. Review attribution and forecast windows as well
   as schema validity; number presence alone cannot prove semantic accuracy.
 - Run tests, typecheck, build, Worker smoke checks, and `git diff --check`.

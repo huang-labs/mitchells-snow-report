@@ -7,7 +7,7 @@ Next.js exports 44 fixed web app pages into `out/`. Cloudflare Static Assets ser
 ```text
 Browser → static pages → /api/report → source snapshot + nine publication states
 Cron → CollectorObject → due sources → source snapshot / local snow log / per-area storm memory
-     → ChannelObject ×9 → reserve attempt → alarm → OpenRouter (Ergo 1.0) → channel archive + state
+     → ChannelObject ×9 → reserve attempt → alarm → OpenRouter (DeepSeek V4.1 Flash 1017) → channel archive + state
 Link crawler → /daily-snow[/region]/opengraph-image → channel-specific PNG
 ```
 

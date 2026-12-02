@@ -4,8 +4,8 @@
  * prompts, the JSON schema and a validator.
  */
 
-/** Amazon's Ergo 1.0, served through OpenRouter. */
-export const MODEL = "amazon/ergo-1.0";
+/** DeepSeek V4.1 Flash 1017, served through OpenRouter. */
+export const MODEL = "deepseek/deepseek-v4.1-flash-1017";
 /** One retry after a timeout, API error or invalid structured output. */
 export const MODEL_ATTEMPTS = 2;
 const DEFAULT_OPENROUTER_URL = "https://openrouter.ai/api/v1";
@@ -44,10 +44,8 @@ export interface ChatRequest {
 }
 
 /**
- * OpenRouter Chat Completions body. Ergo reasons mandatorily, so reasoning is
- * explicit. Requiring advertised parameters keeps strict JSON requests away
- * from providers that cannot honor them. Temperature is intentionally omitted:
- * the Amazon Bedrock endpoints do not advertise it.
+ * OpenRouter Chat Completions body with explicit reasoning. Require providers
+ * to advertise support for the requested parameters, including the JSON schema.
  */
 export function chatInput(model: string, req: ChatRequest): Record<string, unknown> {
   return {
@@ -180,7 +178,7 @@ export interface ModelResult<T> {
 }
 
 /**
- * Ask Ergo, then retry the same model once. A timeout, an upstream error,
+ * Ask the configured model, then retry it once. A timeout, an upstream error,
  * unparseable JSON or a `validate` throw all count as a failure. Throws with
  * both errors when neither attempt gives a valid answer.
  */

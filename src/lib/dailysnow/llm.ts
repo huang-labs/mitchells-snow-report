@@ -6,13 +6,12 @@ import type { DailyDigest } from "./digest";
 import { stripTitleLabel } from "./title";
 
 /**
- * Ergo's reasoning shares this budget with the JSON answer. Live tuning showed
- * high reasoning can consume 8,000–16,000 tokens before answering, so regional
- * requests use medium reasoning with enough headroom for the article.
+ * Reasoning and the JSON answer share this budget. Medium reasoning leaves
+ * more room for the article.
  */
 export const DAILY_SNOW_MAX_TOKENS = 20_000;
 /**
- * Long-form Ergo output can take a few minutes. Two timeouts in a row still
+ * Long-form model output can take a few minutes. Two timeouts in a row still
  * fit the 15-minute cron wall-time limit.
  */
 export const DAILY_SNOW_TIMEOUT_MS = 5 * 60_000;
@@ -215,7 +214,7 @@ export function validateDailySnow(raw: unknown, digest: DailyDigest): LlmDailySn
   return { title, summary, sections };
 }
 
-/** Ask Ergo, then retry it once. Throws when both attempts fail. */
+/** Ask the configured model, then retry it once. Throws when both attempts fail. */
 export function askDailySnow(ai: ModelClient, digest: DailyDigest): Promise<ModelResult<LlmDailySnow>> {
   return askModel({
     ai,

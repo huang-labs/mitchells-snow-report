@@ -18,7 +18,7 @@ Validation checks schemas, section/figure identities, supplied inch amounts, mis
 
 ## Scheduling and limits
 
-Model: [Amazon Ergo 1.0](https://openrouter.ai/amazon/ergo-1.0) (`amazon/ergo-1.0`) through OpenRouter. A timeout, API error or invalid result permits one retry of the same model. Each call has a five-minute timeout. Regional and United States West requests use medium reasoning and a 20,000-token output budget: live Ergo tuning showed high reasoning could consume the entire former 8,000-token budget before writing JSON. An empty answer is logged with its stop reason and token usage, which also land in the post's `fallbackReason`. Source text is untrusted input.
+Model: [DeepSeek V4.1 Flash 1017](https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017) (`deepseek/deepseek-v4.1-flash-1017`) through OpenRouter. A timeout, API error or invalid result permits one retry of the same model. Each call has a five-minute timeout. Regional and United States West requests use medium reasoning and a 20,000-token output budget shared by reasoning and the JSON answer. An empty answer is logged with its stop reason and token usage, which also land in the post's `fallbackReason`. Source text is untrusted input.
 
 Automatic publication has a four-hour morning window, ten-minute retries, and a twelve-minute in-flight window. Each channel's `ChannelObject` reserves an attempt atomically before its alarm calls the model. There are no app-side request or daily-attempt caps: the OpenRouter API key's spend limit is the cost control.
 

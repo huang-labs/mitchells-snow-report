@@ -20,7 +20,7 @@ describe("chatInput", () => {
   it("builds an OpenRouter request with strict output and explicit reasoning", () => {
     const input = chatInput(MODEL, req);
     expect(input).toMatchObject({
-      model: "amazon/ergo-1.0",
+      model: "deepseek/deepseek-v4.1-flash-1017",
       messages: [
         { role: "system", content: "s" },
         { role: "user", content: "u" },

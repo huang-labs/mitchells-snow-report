@@ -11,7 +11,7 @@ Mitchell's deployment uses Cloudflare account **Huang Inc.**. Production starts 
 | Preview parent Worker | `mitchells-snow-report-preview`, no production routes or cron |
 | PR preview KV | One namespace per PR: `mitchells-snow-report-pr-<number>` |
 | Legacy shared preview KV | `f9e542e8a1d0405f8624beade1bba09b`; retained for older PR deployments |
-| AI model | [Amazon Ergo 1.0](https://openrouter.ai/amazon/ergo-1.0) through OpenRouter; no Cloudflare AI binding or AI Gateway |
+| AI model | [DeepSeek V4.1 Flash 1017](https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017) through OpenRouter; no Cloudflare AI binding or AI Gateway |
 | Production cron | `*/5 * * * *`; local publication hours evaluated in code |
 | Collector Durable Object | `CollectorObject` (SQLite storage, migration `v1`), one instance; authoritative source snapshot |
 | Channel Durable Objects | `ChannelObject` (SQLite storage, migration `v2`), one per channel id; authoritative Daily Snow state, generation in alarms |
