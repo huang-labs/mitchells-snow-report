@@ -6,14 +6,14 @@ Setup, enforcement and the implementing-agent review loop.
 
 The official [PR-Agent Action](https://github.com/marketplace/actions/the-pr-agent)
 runs **one required review per eligible PR event**. Every review uses
-[Amazon Ergo 1.0](https://openrouter.ai/amazon/ergo-1.0) through OpenRouter.
+[Gemini 4 Neon](https://openrouter.ai/google/gemini-4-neon) through OpenRouter.
 PR-Agent owns inference, review formatting, persistent comments, inline findings,
 coverage and failure reporting. No label is needed to request a review.
 
 Store a dedicated [OpenRouter API key](https://openrouter.ai/settings/keys) in the
 repository Actions secret `PR_AGENT_OPENROUTER_API_KEY`. The workflow passes it
 to PR-Agent as `OPENROUTER__KEY`. Review content goes to OpenRouter and the
-upstream inference provider it selects for Ergo. PR-Agent model fallbacks are
+upstream inference provider it selects for Gemini 4 Neon. PR-Agent model fallbacks are
 disabled. Requests count toward the OpenRouter account's credits and any limits
 set on the key.
 

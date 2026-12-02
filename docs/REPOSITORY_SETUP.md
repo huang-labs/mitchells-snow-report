@@ -6,7 +6,7 @@ The housekeeping [PR #1](https://github.com/huang-labs/mitchells-snow-report/pul
 
 ## Configured resources
 
-GitHub Actions and Blacksmith runners are enabled. Eligible PRs receive a required Amazon Ergo 1.0 review through OpenRouter. See [AI code review](AI_CODE_REVIEW.md).
+GitHub Actions and Blacksmith runners are enabled. Eligible PRs receive a required Gemini 4 Neon review through OpenRouter. See [AI code review](AI_CODE_REVIEW.md).
 
 Branch protection on `main` matches Cottonwoods: changes go through a PR (no approvals required), with required checks `test`, `preview` and `review` on an up-to-date branch. It applies to admins, and force pushes and deletion are blocked.
 
