@@ -521,3 +521,38 @@ it.each([
     expect(fetchImpl).toHaveBeenCalledOnce();
   },
 );
+
+it("retries a dropped preview KV write and a timed-out read with the same requests", async () => {
+  vi.useFakeTimers();
+  try {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockRejectedValueOnce(new TypeError("fetch failed", { cause: { code: "UND_ERR_SOCKET" } }))
+      .mockResolvedValueOnce(Response.json({ success: true }))
+      .mockRejectedValueOnce(new TypeError("fetch failed", { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } }))
+      .mockResolvedValueOnce(new Response("bytes"));
+    const storage = new PreviewStorage(new Cloudflare("account", "credential", fetchImpl), namespace, 12);
+    const outcome = (async () => {
+      await storage.put("plume-panel:first", "bytes");
+      return new TextDecoder().decode((await storage.get("plume-panel:first"))!);
+    })();
+    await Promise.all([expect(outcome).resolves.toBe("bytes"), vi.runAllTimersAsync()]);
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+    expect(fetchImpl.mock.calls.map(([url, init]) => [url, init?.method, init?.body])).toEqual([
+      [expect.any(String), "PUT", "bytes"],
+      [fetchImpl.mock.calls[0][0], "PUT", "bytes"],
+      [fetchImpl.mock.calls[0][0], undefined, undefined],
+      [fetchImpl.mock.calls[0][0], undefined, undefined],
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not retry namespace creation after a dropped response", async () => {
+  const fetchImpl = vi.fn<typeof fetch>().mockRejectedValue(
+    new TypeError("fetch failed", { cause: { code: "UND_ERR_SOCKET" } }),
+  );
+  const cf = new Cloudflare("account", "credential", fetchImpl);
+  await expect(cf.response("/storage/kv/namespaces", { method: "POST" })).rejects.toThrow("fetch failed");
+  expect(fetchImpl).toHaveBeenCalledOnce();
+});
