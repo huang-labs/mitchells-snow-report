@@ -1,6 +1,5 @@
 import { channelById, REGIONS, type ChannelId, type RegionId } from "../catalog";
 import { localDate, zonedParts } from "../time";
-import { denverDate } from "./facts";
 import { DAILY_SNOW_TIMEOUT_MS } from "./llm";
 import type { DailySnowState } from "../types";
 
@@ -44,11 +43,14 @@ export function shouldRunDailySnow(state: DailySnowState | undefined, now: Date,
   const lastAttemptHour=channel==="western-us"?WESTERN_LAST_ATTEMPT_HOUR:LAST_ATTEMPT_HOUR;
   const minutes = p.hour * 60 + p.minute;
   if (minutes < postMinutes || minutes >= lastAttemptHour * 60) return null;
-  if (state?.current?.date === denverDate(now,zone)) return null;
+  const today = localDate(now, zone);
+  if (state?.current?.date === today) return null;
   if (inFlight(state, now)) return null;
   if (state?.lastError) {
-    if (state.lastAttemptAt && now.getTime() - Date.parse(state.lastAttemptAt) < RETRY_AFTER_MS) return null;
-    return "retry";
+    const attemptAt = Date.parse(state.lastAttemptAt ?? "");
+    if (Number.isFinite(attemptAt) && localDate(new Date(attemptAt), zone) === today) {
+      return now.getTime() - attemptAt < RETRY_AFTER_MS ? null : "retry";
+    }
   }
   return "morning";
 }

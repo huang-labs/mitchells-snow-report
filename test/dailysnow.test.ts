@@ -295,6 +295,19 @@ describe("schedule", () => {
     expect(shouldRunDailySnow(failed, new Date(SEVEN_AM.getTime() + RETRY_AFTER_MS))).toBe("retry");
     expect(shouldRunDailySnow({ ...failed, consecutiveFailures: 20 }, new Date(SEVEN_AM.getTime() + 20 * RETRY_AFTER_MS))).toBe("retry");
   });
+  it.each([
+    ["utah", "2026-11-01T05:50:00Z", "2026-11-01T14:00:00Z"],
+    ["western-us", "2026-11-01T06:50:00Z", "2026-11-01T15:15:00Z"],
+  ] as const)("starts a fresh morning for %s after a failure on the previous local date", (channel, attemptAt, morningAt) => {
+    const failed: DailySnowState = {
+      ...emptyDailySnowState(),
+      lastAttemptAt: attemptAt,
+      lastFinishedAt: new Date(Date.parse(attemptAt) + 60_000).toISOString(),
+      lastError: "timeout",
+      consecutiveFailures: 1,
+    };
+    expect(shouldRunDailySnow(failed, at(morningAt), channel)).toBe("morning");
+  });
 });
 
 describe("validation", () => {
